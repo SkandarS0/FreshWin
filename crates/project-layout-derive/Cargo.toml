@@ -1,0 +1,18 @@
+[package]
+name = "fwin-project-layout-derive"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = "3.0"
+quote = "1.0"
+proc-macro2 = "1.0"
+heck = "0.5"
+
+[lints]
+workspace = true
