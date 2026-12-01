@@ -68,9 +68,14 @@ impl File {
             .create_new(true)
             .open(&self.path)
         {
-            Ok(mut file) => file
-                .write_all(self.content().as_bytes())
-                .map_err(|source| self.write_error(source)),
+            Ok(mut file) => {
+                if let Err(source) = file.write_all(self.content().as_bytes()) {
+                    drop(file);
+                    let _ = fs::remove_file(&self.path);
+                    return Err(self.write_error(source));
+                }
+                Ok(())
+            }
             Err(source) => {
                 if self.path.is_dir() {
                     return Err(LayoutError::NotAFile {
