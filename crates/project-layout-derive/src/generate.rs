@@ -1,0 +1,68 @@
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::Path;
+
+use crate::parse::{FieldKind, LayoutField, LayoutInput, SeedKind};
+
+pub fn expand(input: &LayoutInput) -> TokenStream {
+    let ident = &input.ident;
+    let krate = &input.krate;
+
+    let build_fields = input.fields.iter().map(|field| build_field(field, krate));
+    let create_calls = input.fields.iter().map(create_call);
+
+    quote! {
+        impl #krate::Layout for #ident {
+            fn build(path: &::std::path::Path) -> Self {
+                Self {
+                    #(#build_fields,)*
+                }
+            }
+
+            fn create_children(&self, force: bool) -> #krate::Result<()> {
+                #(#create_calls)*
+                ::std::result::Result::Ok(())
+            }
+        }
+
+        impl #ident {
+            pub fn at(
+                root: impl ::std::convert::Into<::std::path::PathBuf>,
+            ) -> #krate::Dir<Self> {
+                #krate::Dir::new(root)
+            }
+        }
+    }
+}
+
+fn build_field(field: &LayoutField, krate: &Path) -> TokenStream {
+    let ident = &field.ident;
+    let name = &field.name;
+
+    let value = match &field.kind {
+        FieldKind::Dir => quote! {
+            #krate::Dir::new(path.join(#name))
+        },
+        FieldKind::File(seed) => {
+            let seed = match seed {
+                SeedKind::Skip => quote! { #krate::Seed::Skip },
+                SeedKind::Empty => quote! { #krate::Seed::Empty },
+                SeedKind::Content(expr) => quote! { #krate::Seed::Content(#expr) },
+            };
+            quote! {
+                #krate::File::new(path.join(#name), #seed)
+            }
+        }
+    };
+
+    quote! { #ident: #value }
+}
+
+fn create_call(field: &LayoutField) -> TokenStream {
+    let ident = &field.ident;
+
+    match field.kind {
+        FieldKind::Dir => quote! { self.#ident.create_all_with(force)?; },
+        FieldKind::File(_) => quote! { self.#ident.create_for_bulk(force)?; },
+    }
+}

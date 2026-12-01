@@ -1,12 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["crates/cli"]
+members = ["crates/project-layout-derive", "crates/project-layout", "crates/cli"]
 
 [workspace.package]
 version = "0.0.1-alpha"
 edition = "2024"
 repository = "https://github.com/SkandarS0/FreshWin"
 publish = false
+
+[workspace.dependencies]
+thiserror = { version = "2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
