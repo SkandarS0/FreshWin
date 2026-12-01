@@ -70,7 +70,6 @@ impl File {
         {
             Ok(mut file) => {
                 if let Err(source) = file.write_all(self.content().as_bytes()) {
-                    drop(file);
                     let _ = fs::remove_file(&self.path);
                     return Err(self.write_error(source));
                 }
