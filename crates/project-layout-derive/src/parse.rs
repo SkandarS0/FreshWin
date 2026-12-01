@@ -136,14 +136,14 @@ fn parse_field_attrs(attrs: &[Attribute]) -> Result<FieldAttrs> {
 }
 
 fn is_file_type(ty: &Type) -> Result<bool> {
-    if let Type::Path(type_path) = ty {
-        if let Some(segment) = type_path.path.segments.last() {
-            if segment.ident == "File" {
-                return Ok(true);
-            }
-            if segment.ident == "Dir" {
-                return Ok(false);
-            }
+    if let Type::Path(type_path) = ty
+        && let Some(segment) = type_path.path.segments.last()
+    {
+        if segment.ident == "File" {
+            return Ok(true);
+        }
+        if segment.ident == "Dir" {
+            return Ok(false);
         }
     }
 
