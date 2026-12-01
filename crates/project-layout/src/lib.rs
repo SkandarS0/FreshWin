@@ -1,3 +1,5 @@
+extern crate self as fwin_project_layout;
+
 mod dir;
 mod error;
 mod file;

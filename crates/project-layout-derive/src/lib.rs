@@ -5,6 +5,58 @@ mod parse;
 use proc_macro::TokenStream;
 use syn::{DeriveInput, parse_macro_input};
 
+/// Derives `Layout` for a struct whose fields are `File`, `Dir` or `Dir<T>`.
+///
+/// ```ignore
+/// #[derive(Layout)]
+/// #[layout(rename_all = "kebab-case")]
+/// struct Project {
+///     #[layout(name = "Cargo.toml", content = "[package]\n")]
+///     manifest: File,
+///     #[layout(empty)]
+///     marker: File,
+///     src: Dir<Src>,
+/// }
+/// ```
+///
+/// # Struct attributes
+///
+/// - `rename_all = "..."`: case applied to field names that have no explicit
+///   `name`. One of `lowercase`, `UPPERCASE`, `PascalCase`, `camelCase`,
+///   `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`.
+/// - `crate = "path"`: path to this crate in the generated code, for when it
+///   is renamed in `Cargo.toml` or re-exported. Defaults to
+///   `::fwin_project_layout`.
+///
+/// # Field attributes (on `File` fields only, except `name`)
+///
+/// - `name = "..."`: the file or directory name on disk.
+/// - `content = <expr>`: seed the file with this `&'static str`.
+/// - `content_file = "path"`: seed the file with the contents of a file,
+///   embedded with `include_str!`. The path is relative to the
+///   `CARGO_MANIFEST_DIR` of the crate using the derive, **not** to the source
+///   file as with a plain `include_str!`.
+/// - `empty`: create the file empty.
+///
+/// A `File` with none of `content`, `content_file` or `empty` is only recorded
+/// and is never written by the layout.
+///
+/// `content`, `content_file` and `empty` are mutually exclusive, and no
+/// attribute may be given twice.
+///
+/// # Names
+///
+/// A name, explicit or derived, must be a single path component: not empty,
+/// not `.` or `..`, no `/`, `\` or `:`, no NUL, and no trailing `.` or space.
+/// Two fields may not resolve to the same name; names are compared
+/// case-insensitively because Windows paths are. Windows reserved device
+/// names such as `CON` are not checked.
+///
+/// # Field types
+///
+/// Fields are recognised by the last segment of the type path (`File`, `Dir`
+/// or `Dir<T>`). Type aliases are not followed, and a path like
+/// `std::fs::File` passes the derive and then fails to type check.
 #[proc_macro_derive(Layout, attributes(layout))]
 pub fn derive_layout(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
