@@ -155,7 +155,9 @@ fn is_file_type(ty: &Type) -> Result<bool> {
 
 impl LayoutField {
     fn parse(field: &Field, rename: Option<RenameRule>) -> Result<Self> {
-        let ident = field.ident.clone().expect("fields are named");
+        let Some(ident) = field.ident.clone() else {
+            return Err(Error::new_spanned(field, "`Layout` needs named fields"));
+        };
         let attrs = parse_field_attrs(&field.attrs)?;
 
         // `r#in` must become "in", so strip the raw-identifier prefix.
