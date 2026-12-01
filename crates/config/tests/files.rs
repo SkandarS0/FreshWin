@@ -73,3 +73,74 @@ fn project_config_round_trips() -> TestResult {
     assert_eq!(ProjectConfig::read(&path)?, config);
     Ok(())
 }
+
+#[test]
+fn update_edits_in_place_and_returns_the_closure_result() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+    app().write(&path)?;
+
+    let old = AppConfig::update(&path, |c| std::mem::replace(&mut c.project, "other".into()))?;
+
+    assert_eq!(old, "demo");
+    assert_eq!(AppConfig::read(&path)?.project, "other");
+    Ok(())
+}
+
+#[test]
+fn update_as_keeps_the_format() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.json");
+    app().write_as(&path, FileFormat::Json)?;
+
+    AppConfig::update_as(&path, FileFormat::Json, |c| c.project = "other".into())?;
+
+    assert_eq!(
+        AppConfig::read_as(&path, FileFormat::Json)?.project,
+        "other"
+    );
+    Ok(())
+}
+
+#[test]
+fn update_does_not_create_a_missing_file() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+
+    let error = AppConfig::update(&path, |_| ())
+        .err()
+        .ok_or("expected an error")?;
+
+    assert!(matches!(error.root(), ConfigError::Read(_)));
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn update_leaves_an_unreadable_file_alone() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+    fs::write(&path, "version = = broken")?;
+    let mut edited = false;
+
+    let error = AppConfig::update(&path, |_| edited = true)
+        .err()
+        .ok_or("expected an error")?;
+
+    assert!(matches!(error.root(), ConfigError::Syntax(_)));
+    assert!(!edited, "edit must not run when the file cannot be read");
+    assert_eq!(fs::read_to_string(&path)?, "version = = broken");
+    Ok(())
+}
+
+#[test]
+fn project_update_works_too() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("project.toml");
+    ProjectConfig::default().write(&path)?;
+
+    ProjectConfig::update(&path, |c| c.description = "hello".into())?;
+
+    assert_eq!(ProjectConfig::read(&path)?.description, "hello");
+    Ok(())
+}

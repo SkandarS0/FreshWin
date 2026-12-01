@@ -10,6 +10,7 @@
 //! ```ignore
 //! let config = AppConfig::read(path)?;                 // TOML
 //! config.write_as(path, FileFormat::Json)?;            // JSON
+//! AppConfig::update(path, |c| c.project = "other".into())?; // read, edit, write back
 //! ```
 //!
 //! # Adding a version

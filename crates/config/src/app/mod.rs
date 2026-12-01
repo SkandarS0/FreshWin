@@ -46,4 +46,29 @@ impl AppConfig {
         let text = self.render(format).map_err(|e| e.at(path))?;
         file::write(path, &text)
     }
+
+    /// Reads the TOML config file, lets `edit` change it, and writes it back
+    /// as the latest version. Returns whatever `edit` returns.
+    ///
+    /// The file must already exist, and nothing is written if reading fails.
+    /// Use [`update_as`](Self::update_as) for another format.
+    pub fn update<R>(
+        path: impl AsRef<Path>,
+        edit: impl FnOnce(&mut Self) -> R,
+    ) -> Result<R, ConfigError> {
+        Self::update_as(path, FileFormat::default(), edit)
+    }
+
+    /// Like [`update`](Self::update), in the given format.
+    pub fn update_as<R>(
+        path: impl AsRef<Path>,
+        format: FileFormat,
+        edit: impl FnOnce(&mut Self) -> R,
+    ) -> Result<R, ConfigError> {
+        let path = path.as_ref();
+        let mut config = Self::read_as(path, format)?;
+        let result = edit(&mut config);
+        config.write_as(path, format)?;
+        Ok(result)
+    }
 }
