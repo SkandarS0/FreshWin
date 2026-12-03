@@ -15,7 +15,7 @@ pub struct Dir<T = ()> {
     children: T,
 }
 
-impl AsRef<Path> for Dir {
+impl<T> AsRef<Path> for Dir<T> {
     fn as_ref(&self) -> &Path {
         &self.path
     }
