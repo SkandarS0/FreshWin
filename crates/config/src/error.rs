@@ -1,32 +1,10 @@
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum FormatError {
-    #[error(transparent)]
-    Json(serde_json::Error),
-
-    #[error(transparent)]
-    TomlDe(toml::de::Error),
-
-    #[error(transparent)]
-    TomlSer(toml::ser::Error),
-}
-
-impl FormatError {
-    /// serde_json reports "valid JSON of the wrong shape" (for example a
-    /// top-level array) as a data error, as opposed to a syntax error.
-    pub(crate) fn is_data(&self) -> bool {
-        matches!(self, Self::Json(e) if e.is_data())
-    }
-}
-
 /// Every variant's message already includes the underlying error, so none of
 /// them expose it through `Error::source()`; that keeps chain-printing
 /// reporters (anyhow, eyre, miette) from showing the same text twice.
 /// Match on the variant, or use [`ConfigError::root`], to reach the cause.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum ConfigError {
     #[error("failed to read config: {0}")]
     Read(std::io::Error),
@@ -34,17 +12,12 @@ pub enum ConfigError {
     #[error("failed to write config: {0}")]
     Write(std::io::Error),
 
+    /// Invalid TOML, or a `version` that is not a non-negative number.
     #[error("failed to parse config: {0}")]
-    Syntax(FormatError),
-
-    #[error("config must be an object at the top level")]
-    NotAnObject,
+    Syntax(toml::de::Error),
 
     #[error("config has no `version` field")]
     MissingVersion,
-
-    #[error("invalid `version` ({0}): expected a version number string such as \"1\"")]
-    InvalidVersion(String),
 
     #[error(
         "config version {found} is newer than the latest supported version {latest}; \
@@ -55,11 +28,15 @@ pub enum ConfigError {
     #[error("config version {0} is not a known version")]
     UnknownVersion(u32),
 
+    /// The version is known, but the fields don't match its struct.
     #[error("invalid config (version {version}): {error}")]
-    Invalid { version: u32, error: FormatError },
+    Invalid {
+        version: u32,
+        error: toml::de::Error,
+    },
 
     #[error("failed to serialize config: {0}")]
-    Serialize(FormatError),
+    Serialize(toml::ser::Error),
 
     #[error("{}: {error}", .path.display())]
     File {

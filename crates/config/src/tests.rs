@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigError, FileFormat, versioned};
+use crate::{Config, ConfigError, versioned};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 struct SampleV1 {
@@ -26,18 +26,16 @@ impl From<SampleV1> for SampleV2 {
     }
 }
 
-const LATEST: u32 = 2;
+impl Config for SampleV2 {
+    const LATEST: u32 = 2;
 
-fn parse(text: &str, format: FileFormat) -> Result<SampleV2, ConfigError> {
-    match versioned::peek_version(text, format, LATEST)? {
-        1 => versioned::read::<SampleV1>(text, format, 1).map(Into::into),
-        2 => versioned::read(text, format, 2),
-        other => Err(ConfigError::UnknownVersion(other)),
+    fn parse_version(version: u32, text: &str) -> Result<Self, ConfigError> {
+        match version {
+            1 => versioned::read::<SampleV1>(text, 1).map(Into::into),
+            2 => versioned::read(text, 2),
+            other => Err(ConfigError::UnknownVersion(other)),
+        }
     }
-}
-
-fn render(config: &SampleV2, format: FileFormat) -> Result<String, ConfigError> {
-    versioned::write(config, format, LATEST)
 }
 
 fn sample() -> SampleV2 {
@@ -56,51 +54,45 @@ fn migrated() -> SampleV2 {
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const TOML_V1: &str = "version = \"1\"\nname = \"demo\"\n";
+const V1: &str = "version = 1\nname = \"demo\"\n";
 
 #[test]
-fn migrates_v1_toml() -> TestResult {
-    assert_eq!(parse(TOML_V1, FileFormat::Toml)?, migrated());
+fn migrates_v1() -> TestResult {
+    assert_eq!(SampleV2::parse(V1)?, migrated());
     Ok(())
 }
 
 #[test]
-fn migrates_v1_json() -> TestResult {
-    let text = r#"{ "version": "1", "name": "demo" }"#;
-    assert_eq!(parse(text, FileFormat::Json)?, migrated());
-    Ok(())
-}
-
-#[test]
-fn latest_version_round_trips_in_both_formats() -> TestResult {
-    for format in [FileFormat::Toml, FileFormat::Json] {
-        let text = render(&sample(), format)?;
-        assert_eq!(parse(&text, format)?, sample(), "{format:?}:\n{text}");
-    }
+fn latest_version_round_trips() -> TestResult {
+    let text = sample().render()?;
+    assert_eq!(SampleV2::parse(&text)?, sample(), "{text}");
     Ok(())
 }
 
 #[test]
 fn rendered_text_leads_with_the_version() -> TestResult {
-    let toml = render(&sample(), FileFormat::Toml)?;
-    assert!(toml.starts_with("version = \"2\"\n"), "{toml}");
-
-    let json = render(&sample(), FileFormat::Json)?;
-    assert!(json.starts_with("{\n  \"version\": \"2\""), "{json}");
+    let text = sample().render()?;
+    assert!(text.starts_with("version = 2\n"), "{text}");
     Ok(())
 }
 
 #[test]
 fn utf8_bom_is_ignored() -> TestResult {
-    let text = format!("\u{feff}{TOML_V1}");
-    assert_eq!(parse(&text, FileFormat::Toml)?, migrated());
+    assert_eq!(SampleV2::parse(&format!("\u{feff}{V1}"))?, migrated());
+    Ok(())
+}
+
+#[test]
+fn unknown_keys_are_ignored() -> TestResult {
+    let text = format!("{V1}extra = \"x\"\n");
+    assert_eq!(SampleV2::parse(&text)?, migrated());
     Ok(())
 }
 
 #[test]
 fn rejects_a_newer_version() {
     assert!(matches!(
-        parse("version = \"3\"\n", FileFormat::Toml),
+        SampleV2::parse("version = 3\n"),
         Err(ConfigError::UnsupportedVersion {
             found: 3,
             latest: 2
@@ -111,7 +103,7 @@ fn rejects_a_newer_version() {
 #[test]
 fn version_zero_is_unknown() {
     assert!(matches!(
-        parse("version = \"0\"\n", FileFormat::Toml),
+        SampleV2::parse("version = 0\n"),
         Err(ConfigError::UnknownVersion(0))
     ));
 }
@@ -120,44 +112,22 @@ fn version_zero_is_unknown() {
 fn rejects_missing_version() {
     for text in ["", "  \n", "title = \"x\"\n"] {
         assert!(
-            matches!(
-                parse(text, FileFormat::Toml),
-                Err(ConfigError::MissingVersion)
-            ),
+            matches!(SampleV2::parse(text), Err(ConfigError::MissingVersion)),
             "{text:?}"
         );
     }
-    assert!(matches!(
-        parse("", FileFormat::Json),
-        Err(ConfigError::MissingVersion)
-    ));
 }
 
 #[test]
-fn rejects_non_canonical_versions() {
+fn version_must_be_a_non_negative_number() {
     for text in [
-        "version = 1\n",
-        "version = \"01\"\n",
-        "version = \"+1\"\n",
-        "version = \"v1\"\n",
-        "version = \"\"\n",
-        "version = \"99999999999\"\n",
+        "version = \"1\"\n",
+        "version = -1\n",
+        "version = 1.5\n",
+        "version = 99999999999\n",
     ] {
         assert!(
-            matches!(
-                parse(text, FileFormat::Toml),
-                Err(ConfigError::InvalidVersion(_))
-            ),
-            "{text:?}"
-        );
-    }
-}
-
-#[test]
-fn json_must_be_an_object() {
-    for text in ["[]", "\"x\"", "7"] {
-        assert!(
-            matches!(parse(text, FileFormat::Json), Err(ConfigError::NotAnObject)),
+            matches!(SampleV2::parse(text), Err(ConfigError::Syntax(_))),
             "{text:?}"
         );
     }
@@ -166,11 +136,7 @@ fn json_must_be_an_object() {
 #[test]
 fn syntax_errors_are_reported_as_syntax() {
     assert!(matches!(
-        parse("version = ", FileFormat::Toml),
-        Err(ConfigError::Syntax(_))
-    ));
-    assert!(matches!(
-        parse("{", FileFormat::Json),
+        SampleV2::parse("version = "),
         Err(ConfigError::Syntax(_))
     ));
 }
@@ -179,7 +145,7 @@ fn syntax_errors_are_reported_as_syntax() {
 fn invalid_body_names_the_version() {
     // Version 2 requires `title`.
     assert!(matches!(
-        parse("version = \"2\"\n", FileFormat::Toml),
+        SampleV2::parse("version = 2\n"),
         Err(ConfigError::Invalid { version: 2, .. })
     ));
 }

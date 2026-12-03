@@ -1,6 +1,6 @@
 use std::fs;
 
-use fwin_config::{ConfigError, FileFormat, app::AppConfig, project::ProjectConfig};
+use fwin_config::{Config, ConfigError, app::AppConfig, project::ProjectConfig};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -11,31 +11,15 @@ fn app() -> AppConfig {
 }
 
 #[test]
-fn toml_is_the_default_format() -> TestResult {
+fn write_then_read_round_trips_with_the_version_first() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("app.toml");
 
     app().write(&path)?;
 
     let text = fs::read_to_string(&path)?;
-    assert!(text.starts_with("version = \"1\"\n"), "{text}");
+    assert!(text.starts_with("version = 1\n"), "{text}");
     assert_eq!(AppConfig::read(&path)?, app());
-    Ok(())
-}
-
-#[test]
-fn json_is_opt_in_and_never_guessed_from_the_extension() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("app.json");
-
-    app().write_as(&path, FileFormat::Json)?;
-
-    assert!(fs::read_to_string(&path)?.trim_start().starts_with('{'));
-    assert_eq!(AppConfig::read_as(&path, FileFormat::Json)?, app());
-
-    // `read` means TOML, whatever the file is called.
-    let error = AppConfig::read(&path).err().ok_or("expected an error")?;
-    assert!(matches!(error.root(), ConfigError::Syntax(_)));
     Ok(())
 }
 
@@ -55,7 +39,7 @@ fn errors_carry_the_file_path() -> TestResult {
 
 #[test]
 fn project_description_is_optional() -> TestResult {
-    let config = ProjectConfig::parse("version = \"1\"\n", FileFormat::Toml)?;
+    let config = ProjectConfig::parse("version = 1\n")?;
     assert_eq!(config, ProjectConfig::default());
     Ok(())
 }
@@ -75,30 +59,15 @@ fn project_config_round_trips() -> TestResult {
 }
 
 #[test]
-fn update_edits_in_place_and_returns_the_closure_result() -> TestResult {
+fn update_writes_the_edit_and_returns_the_new_config() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("app.toml");
     app().write(&path)?;
 
-    let old = AppConfig::update(&path, |c| std::mem::replace(&mut c.project, "other".into()))?;
+    let updated = AppConfig::update(&path, |c| c.project("other"))?;
 
-    assert_eq!(old, "demo");
-    assert_eq!(AppConfig::read(&path)?.project, "other");
-    Ok(())
-}
-
-#[test]
-fn update_as_keeps_the_format() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("app.json");
-    app().write_as(&path, FileFormat::Json)?;
-
-    AppConfig::update_as(&path, FileFormat::Json, |c| c.project = "other".into())?;
-
-    assert_eq!(
-        AppConfig::read_as(&path, FileFormat::Json)?.project,
-        "other"
-    );
+    assert_eq!(updated.project, "other");
+    assert_eq!(AppConfig::read(&path)?, updated);
     Ok(())
 }
 
@@ -107,7 +76,7 @@ fn update_does_not_create_a_missing_file() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("app.toml");
 
-    let error = AppConfig::update(&path, |_| ())
+    let error = AppConfig::update(&path, |c| c)
         .err()
         .ok_or("expected an error")?;
 
@@ -123,9 +92,12 @@ fn update_leaves_an_unreadable_file_alone() -> TestResult {
     fs::write(&path, "version = = broken")?;
     let mut edited = false;
 
-    let error = AppConfig::update(&path, |_| edited = true)
-        .err()
-        .ok_or("expected an error")?;
+    let error = AppConfig::update(&path, |c| {
+        edited = true;
+        c
+    })
+    .err()
+    .ok_or("expected an error")?;
 
     assert!(matches!(error.root(), ConfigError::Syntax(_)));
     assert!(!edited, "edit must not run when the file cannot be read");
@@ -139,8 +111,9 @@ fn project_update_works_too() -> TestResult {
     let path = dir.path().join("project.toml");
     ProjectConfig::default().write(&path)?;
 
-    ProjectConfig::update(&path, |c| c.description = "hello".into())?;
+    let updated = ProjectConfig::update(&path, |c| c.description("hello"))?;
 
+    assert_eq!(updated.description, "hello");
     assert_eq!(ProjectConfig::read(&path)?.description, "hello");
     Ok(())
 }
