@@ -1,0 +1,119 @@
+use std::fs;
+
+use fwin_config::{Config, ConfigError, app::AppConfig, project::ProjectConfig};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn app() -> AppConfig {
+    AppConfig {
+        project: "demo".into(),
+    }
+}
+
+#[test]
+fn write_then_read_round_trips_with_the_version_first() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+
+    app().write(&path)?;
+
+    let text = fs::read_to_string(&path)?;
+    assert!(text.starts_with("version = 1\n"), "{text}");
+    assert_eq!(AppConfig::read(&path)?, app());
+    Ok(())
+}
+
+#[test]
+fn errors_carry_the_file_path() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("missing.toml");
+
+    let error = ProjectConfig::read(&missing)
+        .err()
+        .ok_or("expected an error")?;
+
+    assert_eq!(error.path(), Some(missing.as_path()));
+    assert!(matches!(error.root(), ConfigError::Read(_)));
+    Ok(())
+}
+
+#[test]
+fn project_description_is_optional() -> TestResult {
+    let config = ProjectConfig::parse("version = 1\n")?;
+    assert_eq!(config, ProjectConfig::default());
+    Ok(())
+}
+
+#[test]
+fn project_config_round_trips() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("project.toml");
+    let config = ProjectConfig {
+        description: "hello".into(),
+    };
+
+    config.write(&path)?;
+
+    assert_eq!(ProjectConfig::read(&path)?, config);
+    Ok(())
+}
+
+#[test]
+fn update_writes_the_edit_and_returns_the_new_config() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+    app().write(&path)?;
+
+    let updated = AppConfig::update(&path, |c| c.project("other"))?;
+
+    assert_eq!(updated.project, "other");
+    assert_eq!(AppConfig::read(&path)?, updated);
+    Ok(())
+}
+
+#[test]
+fn update_does_not_create_a_missing_file() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+
+    let error = AppConfig::update(&path, |c| c)
+        .err()
+        .ok_or("expected an error")?;
+
+    assert!(matches!(error.root(), ConfigError::Read(_)));
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn update_leaves_an_unreadable_file_alone() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+    fs::write(&path, "version = = broken")?;
+    let mut edited = false;
+
+    let error = AppConfig::update(&path, |c| {
+        edited = true;
+        c
+    })
+    .err()
+    .ok_or("expected an error")?;
+
+    assert!(matches!(error.root(), ConfigError::Syntax(_)));
+    assert!(!edited, "edit must not run when the file cannot be read");
+    assert_eq!(fs::read_to_string(&path)?, "version = = broken");
+    Ok(())
+}
+
+#[test]
+fn project_update_works_too() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("project.toml");
+    ProjectConfig::default().write(&path)?;
+
+    let updated = ProjectConfig::update(&path, |c| c.description("hello"))?;
+
+    assert_eq!(updated.description, "hello");
+    assert_eq!(ProjectConfig::read(&path)?.description, "hello");
+    Ok(())
+}
