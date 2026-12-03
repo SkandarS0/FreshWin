@@ -27,6 +27,12 @@ pub struct File {
     seed: Seed,
 }
 
+impl AsRef<Path> for File {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl File {
     /// Used by the generated `build(...)` code, not usually called by hand.
     pub fn new(path: impl Into<PathBuf>, seed: Seed) -> Self {
