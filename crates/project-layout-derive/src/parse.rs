@@ -11,7 +11,7 @@ use crate::case::RenameRule;
 pub struct LayoutInput {
     pub ident: Ident,
     /// Path to the `fwin_project_layout` crate, `::fwin_project_layout` unless
-    /// overridden with `#[layout(krate = "...")]`.
+    /// overridden with `#[layout(crate = "...")]`.
     pub krate: Path,
     pub fields: Vec<LayoutField>,
 }
