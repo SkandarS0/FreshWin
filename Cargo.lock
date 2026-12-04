@@ -95,11 +95,11 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fwin-cli"
-version = "0.0.1-alpha"
+version = "0.0.0"
 
 [[package]]
 name = "fwin-config"
-version = "0.0.1-alpha"
+version = "0.0.0"
 dependencies = [
  "bon",
  "serde",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "fwin-project-layout"
-version = "0.0.1-alpha"
+version = "0.0.0"
 dependencies = [
  "fwin-project-layout-derive",
  "thiserror",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "fwin-project-layout-derive"
-version = "0.0.1-alpha"
+version = "0.0.0"
 dependencies = [
  "heck",
  "proc-macro2",
