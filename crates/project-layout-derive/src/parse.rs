@@ -35,6 +35,22 @@ pub enum SeedKind {
     Content(Expr),
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+enum NameError {
+    #[error("must not be empty")]
+    Empty,
+    #[error("must not be `.` or `..`")]
+    DotOrDotDot,
+    #[error("must be a single path component, without `/` or `\\`")]
+    Separator,
+    #[error("must not contain `:` (drive prefixes and NTFS streams)")]
+    Colon,
+    #[error("must not contain NUL")]
+    Nul,
+    #[error("must not end with `.` or a space (Windows strips them)")]
+    TrailingDotOrSpace,
+}
+
 impl LayoutInput {
     pub fn from_derive(input: &DeriveInput) -> Result<Self> {
         if !input.generics.params.is_empty() {
@@ -103,24 +119,24 @@ fn reject_duplicate_names(fields: &[LayoutField]) -> Result<()> {
 
 /// A name must be exactly one path component, so that `path.join(name)` always
 /// stays directly inside the parent directory.
-fn validate_name(name: &str) -> std::result::Result<(), &'static str> {
+fn validate_name(name: &str) -> std::result::Result<(), NameError> {
     if name.is_empty() {
-        return Err("must not be empty");
+        return Err(NameError::Empty);
     }
     if name == "." || name == ".." {
-        return Err("must not be `.` or `..`");
+        return Err(NameError::DotOrDotDot);
     }
     if name.contains(['/', '\\']) {
-        return Err("must be a single path component, without `/` or `\\`");
+        return Err(NameError::Separator);
     }
     if name.contains(':') {
-        return Err("must not contain `:` (drive prefixes and NTFS streams)");
+        return Err(NameError::Colon);
     }
     if name.contains('\0') {
-        return Err("must not contain NUL");
+        return Err(NameError::Nul);
     }
     if name.ends_with('.') || name.ends_with(' ') {
-        return Err("must not end with `.` or a space (Windows strips them)");
+        return Err(NameError::TrailingDotOrSpace);
     }
     Ok(())
 }
@@ -326,21 +342,32 @@ fn content_file_expr(path: &LitStr) -> Expr {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_name;
+    use super::{NameError, validate_name};
 
     #[test]
     fn accepts_plain_names() {
         for name in ["a", "Cargo.toml", ".gitignore", "my file", "a.b.c"] {
-            assert!(validate_name(name).is_ok(), "`{name}` should be valid");
+            assert_eq!(validate_name(name), Ok(()), "`{name}` should be valid");
         }
     }
 
     #[test]
     fn rejects_names_that_are_not_one_component() {
-        for name in [
-            "", ".", "..", "/etc/x", "a/b", "a\\b", "C:x", "a:stream", "a\0b", "a.", "a ",
-        ] {
-            assert!(validate_name(name).is_err(), "`{name}` should be rejected");
+        let cases = [
+            ("", NameError::Empty),
+            (".", NameError::DotOrDotDot),
+            ("..", NameError::DotOrDotDot),
+            ("/etc/x", NameError::Separator),
+            ("a/b", NameError::Separator),
+            ("a\\b", NameError::Separator),
+            ("C:x", NameError::Colon),
+            ("a:stream", NameError::Colon),
+            ("a\0b", NameError::Nul),
+            ("a.", NameError::TrailingDotOrSpace),
+            ("a ", NameError::TrailingDotOrSpace),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(validate_name(name), Err(expected), "`{name}`");
         }
     }
 }
