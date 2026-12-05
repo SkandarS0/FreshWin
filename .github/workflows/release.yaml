@@ -14,6 +14,7 @@ env:
 jobs:
   build:
     name: Build
+    timeout-minutes: 30
     strategy:
       matrix:
         include:
@@ -45,12 +46,12 @@ jobs:
             throw "Package '$env:BIN_CRATE_NAME' not found in cargo metadata."
           }
           $expectedTag = "v$($pkg.version)"
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+          if ($env:GITHUB_REF_NAME -cne $expectedTag) {
             throw "Tag $env:GITHUB_REF_NAME does not match package version $expectedTag."
           }
 
       - name: Build
-        run: cargo build --release --locked -p ${{ env.BIN_CRATE_NAME  }} --target ${{ matrix.target }}
+        run: cargo build --release --locked -p ${{ env.BIN_CRATE_NAME }} --target ${{ matrix.target }}
 
       - name: Zip
         run: |
@@ -69,8 +70,11 @@ jobs:
     name: Release
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -83,6 +87,11 @@ jobs:
             sha256sum "$f" > "$f.sha256"
           done
           cat *.sha256
+
+      - name: Attest build provenance
+        uses: actions/attest@v4.2.2
+        with:
+          subject-path: "*.zip"
 
       - name: Create GitHub Release
         env:
