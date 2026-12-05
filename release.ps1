@@ -83,9 +83,11 @@ function Sync-Main
 function Start-Release([string]$New)
 {
     $New = $New -replace '^v', ''
-    if ($New -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')
+    $number = '(?:0|[1-9][0-9]*)'
+    $identifier = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+    if ($New -notmatch "^$number\.$number\.$number(?:-$identifier(?:\.$identifier)*)?$")
     {
-        throw "'$New' is not a version like 1.2.3 or 1.2.3-rc.1."
+        throw "'$New' is not a SemVer version like 1.2.3 or 1.2.3-rc.1."
     }
 
     Sync-Main
@@ -153,6 +155,7 @@ function Publish-Tag
     }
 
     # Find the release commit among the latest ones (a squash merge appends " (#123)").
+    # -clike, not -like: prerelease identifiers are case-sensitive in SemVer (rc.1 != RC.1).
     $subject = "chore(release): $tag"
     $recent = git log -n 20 --format='%H|%s'
     $line = $recent |
