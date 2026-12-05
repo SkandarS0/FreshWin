@@ -20,6 +20,7 @@ jobs:
   check:
     if: ${{ github.actor != 'renovate[bot]' }}
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -34,7 +35,17 @@ jobs:
         run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 
   test:
-    runs-on: windows-latest
+    name: Test (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
