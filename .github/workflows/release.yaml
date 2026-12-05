@@ -46,7 +46,7 @@ jobs:
             throw "Package '$env:BIN_CRATE_NAME' not found in cargo metadata."
           }
           $expectedTag = "v$($pkg.version)"
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+          if ($env:GITHUB_REF_NAME -cne $expectedTag) {
             throw "Tag $env:GITHUB_REF_NAME does not match package version $expectedTag."
           }
 

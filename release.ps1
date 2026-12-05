@@ -157,7 +157,7 @@ function Publish-Tag
     # Find the release commit among the latest ones (a squash merge appends " (#123)").
     $subject = "chore(release): $tag"
     $line = git log -n 20 --format='%H|%s' |
-            Where-Object { $_ -like "*|$subject" -or $_ -like "*|$subject (#*)" } |
+            Where-Object { $_ -clike "*|$subject" -or $_ -clike "*|$subject (#*)" } |
             Select-Object -First 1
     if (-not $line)
     {
