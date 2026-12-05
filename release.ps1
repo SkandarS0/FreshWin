@@ -160,12 +160,11 @@ function Publish-Tag
     }
 
     # Find the release commit among the latest ones (a squash merge appends " (#123)").
-    # -clike, not -like: prerelease identifiers are case-sensitive in SemVer (rc.1 != RC.1).
+    # -cmatch: prerelease identifiers are case-sensitive in SemVer (rc.1 != RC.1).
     $subject = "chore(release): $tag"
+    $pattern = "^[0-9a-f]+\|$([regex]::Escape($subject) )( \(#[0-9]+\))?$"
     $recent = git log -n 20 --format='%H|%s'
-    $line = $recent |
-            Where-Object { $_ -clike "*|$subject" -or $_ -clike "*|$subject (#*)" } |
-            Select-Object -First 1
+    $line = $recent | Where-Object { $_ -cmatch $pattern } | Select-Object -First 1
     if (-not $line)
     {
         throw "No '$subject' commit in the last 20 commits on main. Merge the release PR first."
