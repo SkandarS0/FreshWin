@@ -31,8 +31,8 @@ $CrateName = 'fwin-cli'
 
 function Get-CrateVersion
 {
-    $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
-    ($metadata.packages | Where-Object name -eq $CrateName).version
+    $json = cargo metadata --format-version 1 --no-deps
+    ($json | ConvertFrom-Json).packages | Where-Object name -eq $CrateName | ForEach-Object version
 }
 
 function Set-CrateVersion([string]$New)
@@ -55,11 +55,9 @@ function Confirm-Action([string]$Question)
 # commit-tree writes an unreferenced commit object, so no branch or tag is touched.
 function Assert-CanSign
 {
-    try
-    {
-        git commit-tree -S 'HEAD^{tree}' -m 'signing check' | Out-Null
-    }
-    catch
+    $PSNativeCommandUseErrorActionPreference = $false   # only for this function: we check the exit code ourselves
+    $null = git commit-tree -S 'HEAD^{tree}' -m 'signing check'
+    if ($LASTEXITCODE -ne 0)
     {
         throw 'Signing failed. Check user.signingkey, gpg.format and your gpg or ssh agent.'
     }
@@ -95,7 +93,7 @@ function Start-Release([string]$New)
     $current = Get-CrateVersion
     $tag = "v$New"
     $branch = "release/$tag"
-    if ($New -eq $current)
+    if ($New -ceq $current)
     {
         throw "Version is already $current."
     }
@@ -119,7 +117,7 @@ function Start-Release([string]$New)
     {
         git switch -c $branch --quiet
         Set-CrateVersion $New
-        if ((Get-CrateVersion) -ne $New)
+        if ((Get-CrateVersion) -cne $New)
         {
             throw 'Could not update the version in Cargo.toml.'
         }
@@ -156,7 +154,8 @@ function Publish-Tag
 
     # Find the release commit among the latest ones (a squash merge appends " (#123)").
     $subject = "chore(release): $tag"
-    $line = git log -n 20 --format='%H|%s' |
+    $recent = git log -n 20 --format='%H|%s'
+    $line = $recent |
             Where-Object { $_ -clike "*|$subject" -or $_ -clike "*|$subject (#*)" } |
             Select-Object -First 1
     if (-not $line)
