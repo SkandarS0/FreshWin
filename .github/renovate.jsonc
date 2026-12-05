@@ -46,7 +46,7 @@
       "groupName": "cargo non-major"
     },
     {
-      "description": "Rust toolchain bumps get their own PR (new clippy lints can break -D warnings)",
+      "description": "Rust toolchain bumps: own PR, created only on manual approval",
       "matchManagers": [
         "rust-toolchain"
       ],
@@ -54,7 +54,8 @@
       "labels": [
         "dependencies",
         "toolchain"
-      ]
+      ],
+      "dependencyDashboardApproval": true
     },
     {
       "description": "Group GitHub Actions updates",
