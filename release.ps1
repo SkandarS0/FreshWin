@@ -115,9 +115,11 @@ function Start-Release([string]$New)
 
     Confirm-Action "Release $current -> $New (PR from $branch)?"
 
+    $created = $false   # only clean up a branch this run created itself
     try
     {
         git switch -c $branch --quiet
+        $created = $true
         Set-CrateVersion $New
         if ((Get-CrateVersion) -cne $New)
         {
@@ -131,11 +133,14 @@ function Start-Release([string]$New)
     }
     catch
     {
-        # Put everything back so the command can simply be run again.
-        $PSNativeCommandUseErrorActionPreference = $false
-        git switch --force main --quiet
-        git branch -D $branch --quiet 2> $null
-        Write-Warning "Release failed and local changes were undone. If $branch was already pushed: git push origin --delete $branch"
+        if ($created)
+        {
+            # Put everything back so the command can simply be run again.
+            $PSNativeCommandUseErrorActionPreference = $false
+            git switch --force main --quiet
+            git branch -D $branch --quiet
+            Write-Warning "Release failed and local changes were undone. If $branch was already pushed: git push origin --delete $branch"
+        }
         throw
     }
 
