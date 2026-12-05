@@ -1,49 +1,74 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
   "timezone": "Africa/Tunis",
-  "schedule": ["before 6am on monday"],
-  "minimumReleaseAge": "3 days",
-
-  // Cargo: in-range updates only change Cargo.lock, so the x.y minimums
-  // in Cargo.toml are left alone.
-  "cargo": { "rangeStrategy": "update-lockfile" },
-
-  // The cooldown does not apply to lock file maintenance.
+  "schedule": [
+    "* 0-5 * * *"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "semanticCommits": "enabled",
+  "configMigration": true,
+  "minimumReleaseAge": "2 days",
+  "internalChecksFilter": "strict",
+  "cargo": {
+    "rangeStrategy": "update-lockfile"
+  },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 6am on the first day of the month"]
+    "schedule": [
+      "before 6am on the first day of the month"
+    ],
+    "groupName": "Cargo lock file maintenance"
   },
-
-  // Real CVEs skip the cooldown.
+  "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "minimumReleaseAge": "0 days",
-    "labels": ["security"]
+    "labels": [
+      "dependencies",
+      "security"
+    ]
   },
-
   "packageRules": [
     {
       "description": "Group non-major Cargo updates",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "cargo non-major"
     },
     {
-      "description": "Majors wait longer",
-      "matchUpdateTypes": ["major"],
-      "minimumReleaseAge": "7 days"
+      "description": "Rust toolchain bumps get their own PR (new clippy lints can break -D warnings)",
+      "matchManagers": [
+        "rust-toolchain"
+      ],
+      "groupName": "rust toolchain",
+      "labels": [
+        "dependencies",
+        "toolchain"
+      ]
     },
     {
       "description": "Group GitHub Actions updates",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github-actions"
     },
     {
-      "description": "Cargo.lock refresh gets its own PR",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["lockFileMaintenance"],
-      "groupName": "Cargo lock file maintenance"
+      "description": "Majors wait longer",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "minimumReleaseAge": "7 days"
     }
   ]
 }
