@@ -105,7 +105,7 @@ function Start-Release([string]$New)
     {
         throw "Branch $branch already exists locally."
     }
-    if (git ls-remote --heads origin $branch)
+    if (git ls-remote origin "refs/heads/$branch")
     {
         throw "Branch $branch already exists on origin."
     }
