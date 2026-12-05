@@ -6,7 +6,7 @@
   ],
   "timezone": "Africa/Tunis",
   "schedule": [
-    "* 0-5 */3 * *"
+    "* 0-5 * * *"
   ],
   "labels": [
     "dependencies"
