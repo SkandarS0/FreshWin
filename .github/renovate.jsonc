@@ -65,6 +65,14 @@
       "groupName": "github-actions"
     },
     {
+      "description": "Digest updates can't be aged reliably, so don't hold them",
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
       "description": "Majors wait longer",
       "matchUpdateTypes": [
         "major"
