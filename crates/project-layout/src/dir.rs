@@ -104,7 +104,9 @@ impl<T: Layout> Dir<T> {
     /// # Errors
     ///
     /// Stops at the first failure and returns it. Anything created or
-    /// replaced before the failure is not rolled back.
+    /// replaced before the failure is not rolled back, and a file that was
+    /// being replaced can be left empty or partly written (see
+    /// [`File::create_overwriting`]).
     pub fn create_all_overwriting(&self) -> Result<()> {
         self.create_all_with(true)
     }

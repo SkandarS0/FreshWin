@@ -79,8 +79,8 @@ impl File {
     ///
     /// - [`LayoutError::NotAFile`] if a directory is at this path.
     /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
-    /// - [`LayoutError::WriteFile`] if the file cannot be written. A file that
-    ///   was only partly written is removed again.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. The file
+    ///   was created by this call, so a partly written one is removed again.
     pub fn create(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());
@@ -121,11 +121,16 @@ impl File {
     /// Does nothing for a file that has no seed content, so it can never
     /// truncate a file the layout only tracks.
     ///
+    /// The write is not atomic. An existing file is truncated before the new
+    /// content is written, so a failed write can leave it empty or partly
+    /// written, and the previous content is not restored.
+    ///
     /// # Errors
     ///
     /// - [`LayoutError::NotAFile`] if a directory is at this path.
     /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
-    /// - [`LayoutError::WriteFile`] if the file cannot be written.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. Unlike
+    ///   [`create`](File::create), nothing is cleaned up afterwards.
     pub fn create_overwriting(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());

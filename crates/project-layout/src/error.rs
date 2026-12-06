@@ -21,8 +21,12 @@ pub enum LayoutError {
         source: io::Error,
     },
 
-    /// A file could not be created or written. A file that was only partly
-    /// written is removed again.
+    /// A file could not be created or written.
+    ///
+    /// If a new file fails midway, it is removed again. If an existing file
+    /// was being overwritten, it was truncated before the write started, and
+    /// it is left as it was at the point of failure: empty or partly written.
+    /// The previous content is not restored.
     #[error("failed to write file `{}`", .path.display())]
     WriteFile {
         /// The file that could not be written.
