@@ -109,6 +109,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwin-path-name"
+version = "0.0.0"
+
+[[package]]
 name = "fwin-project-layout"
 version = "0.0.0"
 dependencies = [
@@ -120,6 +124,7 @@ dependencies = [
 name = "fwin-project-layout-derive"
 version = "0.0.0"
 dependencies = [
+ "fwin-path-name",
  "heck",
  "proc-macro2",
  "quote",
