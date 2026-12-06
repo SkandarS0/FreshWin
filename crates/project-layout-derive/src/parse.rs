@@ -31,7 +31,6 @@ pub enum FieldKind {
 
 pub enum SeedKind {
     Skip,
-    Empty,
     Content(Expr),
 }
 
@@ -321,7 +320,7 @@ impl LayoutField {
             }
             (Some(expr), None, None) => SeedKind::Content(expr),
             (None, Some(lit), None) => SeedKind::Content(content_file_expr(&lit)),
-            (None, None, Some(_)) => SeedKind::Empty,
+            (None, None, Some(_)) => SeedKind::Content(syn::parse_quote!("")),
             (None, None, None) => SeedKind::Skip,
         };
 

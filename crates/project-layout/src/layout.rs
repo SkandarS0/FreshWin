@@ -6,10 +6,12 @@ use crate::error::Result;
 /// You never write this by hand: `#[derive(Layout)]` generates it.
 pub trait Layout: Sized {
     /// Build every child node, with its full path, under `path`.
+    #[doc(hidden)]
     fn build(path: &Path) -> Self;
 
     /// Create this group's children. Called by `Dir::create_all`
-    /// and `Dir::force_create_all`.
+    /// and `Dir::create_all_overwriting`.
+    #[doc(hidden)]
     fn create_children(&self, force: bool) -> Result<()>;
 }
 

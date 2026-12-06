@@ -9,6 +9,10 @@ use crate::{
     layout::Layout,
 };
 
+/// A directory in a layout: its path plus the children declared by `T`.
+///
+/// Children are reached through `Deref`: with a `Dir<Project>` called
+/// `project`, write `project.src` directly. A plain `Dir` is `Dir<()>`.
 #[derive(Debug, Clone)]
 pub struct Dir<T = ()> {
     path: PathBuf,
@@ -22,14 +26,18 @@ impl<T> AsRef<Path> for Dir<T> {
 }
 
 impl<T> Dir<T> {
+    /// The directory's path.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// True if the path exists and is a directory.
     pub fn exists(&self) -> bool {
         self.path.is_dir()
     }
 
+    /// Creates this directory only (and any missing parents).
+    /// Fails if a file is in the way.
     pub fn create(&self) -> Result<()> {
         if self.path.is_file() {
             return Err(LayoutError::NotADirectory {
@@ -55,16 +63,17 @@ impl<T: Layout> Dir<T> {
         Self { path, children }
     }
 
+    /// Creates this directory and every child. Existing files are kept.
     pub fn create_all(&self) -> Result<()> {
         self.create_all_with(false)
     }
 
-    pub fn force_create_all(&self) -> Result<()> {
+    /// Like `create_all`, but replaces seeded files that already exist.
+    pub fn create_all_overwriting(&self) -> Result<()> {
         self.create_all_with(true)
     }
 
-    #[doc(hidden)]
-    pub fn create_all_with(&self, force: bool) -> Result<()> {
+    pub(crate) fn create_all_with(&self, force: bool) -> Result<()> {
         self.create()?;
         self.children.create_children(force)
     }

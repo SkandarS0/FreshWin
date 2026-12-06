@@ -1,9 +1,10 @@
 use std::{io, path::PathBuf};
 use thiserror::Error;
 
-pub type Result<T, E = LayoutError> = std::result::Result<T, E>;
+pub(crate) type Result<T, E = LayoutError> = std::result::Result<T, E>;
 
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum LayoutError {
     #[error("failed to create directory `{}`", .path.display())]
     CreateDir { path: PathBuf, source: io::Error },

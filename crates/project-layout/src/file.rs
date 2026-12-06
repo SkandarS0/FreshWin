@@ -11,12 +11,10 @@ use crate::error::{LayoutError, Result};
 pub enum Seed {
     /// Never written by the layout: it only records where the file lives (the
     /// default). Neither `Dir::create_all` nor `File::create` /
-    /// `File::force_create` touch it, so an existing file is never truncated.
+    /// `File::create_overwriting` touch it, so an existing file is never truncated.
     #[default]
     Skip,
-    /// Create it empty.
-    Empty,
-    /// Create it with this content.
+    /// Create it with this content. An empty string creates an empty file.
     Content(&'static str),
 }
 
@@ -34,8 +32,8 @@ impl AsRef<Path> for File {
 }
 
 impl File {
-    /// Used by the generated `build(...)` code, not usually called by hand.
-    pub fn new(path: impl Into<PathBuf>, seed: Seed) -> Self {
+    /// Used by `__private::new_file`; not part of the public API.
+    pub(crate) fn new(path: impl Into<PathBuf>, seed: Seed) -> Self {
         Self {
             path: path.into(),
             seed,
@@ -46,12 +44,8 @@ impl File {
         &self.path
     }
 
-    pub fn seed(&self) -> Seed {
-        self.seed
-    }
-
     /// True for `Seed::Skip` files, which the layout never writes.
-    pub fn is_skipped(&self) -> bool {
+    pub(crate) fn is_skipped(&self) -> bool {
         self.seed == Seed::Skip
     }
 
@@ -99,7 +93,7 @@ impl File {
     /// Writes the file even if it already exists, replacing its contents.
     ///
     /// Does nothing for a `Seed::Skip` file, so it can never truncate one.
-    pub fn force_create(&self) -> Result<()> {
+    pub fn create_overwriting(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());
         }
@@ -113,11 +107,10 @@ impl File {
         fs::write(&self.path, self.content()).map_err(|source| self.write_error(source))
     }
 
-    /// Used by the generated `create_children`.
-    #[doc(hidden)]
-    pub fn create_for_bulk(&self, force: bool) -> Result<()> {
+    /// Used by the generated `create_children`, through `__private`.
+    pub(crate) fn create_for_bulk(&self, force: bool) -> Result<()> {
         if force {
-            self.force_create()
+            self.create_overwriting()
         } else {
             self.create()
         }
@@ -126,7 +119,7 @@ impl File {
     fn content(&self) -> &'static str {
         match self.seed {
             Seed::Content(text) => text,
-            Seed::Empty | Seed::Skip => "",
+            Seed::Skip => "",
         }
     }
 
@@ -174,9 +167,9 @@ mod tests {
         fs::write(existing.path(), "keep me")?;
         let missing = File::new(dir.join("missing.txt"), Seed::Skip);
 
-        existing.force_create()?;
+        existing.create_overwriting()?;
         existing.create()?;
-        missing.force_create()?;
+        missing.create_overwriting()?;
         missing.create()?;
 
         assert_eq!(fs::read_to_string(existing.path())?, "keep me");
@@ -186,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn create_keeps_existing_and_force_create_replaces() -> TestResult {
+    fn create_keeps_existing_and_create_overwriting_replaces() -> TestResult {
         let dir = temp_dir()?;
         let file = File::new(dir.join("sub").join("a.txt"), Seed::Content("new"));
 
@@ -197,7 +190,7 @@ mod tests {
         file.create()?;
         assert_eq!(fs::read_to_string(file.path())?, "old");
 
-        file.force_create()?;
+        file.create_overwriting()?;
         assert_eq!(fs::read_to_string(file.path())?, "new");
         fs::remove_dir_all(dir)?;
         Ok(())
@@ -206,12 +199,12 @@ mod tests {
     #[test]
     fn directory_in_the_way_is_an_error() -> TestResult {
         let dir = temp_dir()?;
-        let file = File::new(dir.join("a"), Seed::Empty);
+        let file = File::new(dir.join("a"), Seed::Content(""));
         fs::create_dir(file.path())?;
 
         assert!(matches!(file.create(), Err(LayoutError::NotAFile { .. })));
         assert!(matches!(
-            file.force_create(),
+            file.create_overwriting(),
             Err(LayoutError::NotAFile { .. })
         ));
         fs::remove_dir_all(dir)?;
