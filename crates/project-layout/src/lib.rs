@@ -74,7 +74,7 @@
 
 #![warn(missing_docs)]
 
-//! Declare a project's directory tree as Rust types, then create it on disk.
+//!   Declare a project's directory tree as Rust types, then create it on disk.
 //!
 //! A *layout* is a struct whose fields are the files and directories that
 //! should exist under some root. Deriving `Layout` gives you typed paths
@@ -149,9 +149,7 @@
 //!   same name when compared case-insensitively. A violation is a compile
 //!   error that points at the field.
 
-#![warn(missing_docs)]
-
-//! Declare a project's directory tree as Rust types, then create it on disk.
+//!   Declare a project's directory tree as Rust types, then create it on disk.
 //!
 //! A *layout* is a struct whose fields are the files and directories that
 //! should exist under some root. Deriving `Layout` gives you typed paths
@@ -225,8 +223,6 @@
 //!   component that Windows can create, and two fields may not resolve to the
 //!   same name when compared case-insensitively. A violation is a compile
 //!   error that points at the field.
-
-#![warn(missing_docs)]
 
 mod dir;
 mod error;
