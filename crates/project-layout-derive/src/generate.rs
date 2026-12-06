@@ -9,7 +9,7 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
     let krate = &input.krate;
 
     let build_fields = input.fields.iter().map(|field| build_field(field, krate));
-    let create_calls = input.fields.iter().map(create_call);
+    let create_calls = input.fields.iter().map(|field| create_call(field, krate));
 
     quote! {
         impl #krate::Layout for #ident {
@@ -19,13 +19,18 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
                 }
             }
 
-            fn create_children(&self, force: bool) -> #krate::Result<()> {
+            fn create_children(
+                &self,
+                force: bool,
+            ) -> ::std::result::Result<(), #krate::LayoutError> {
                 #(#create_calls)*
                 ::std::result::Result::Ok(())
             }
         }
 
         impl #ident {
+            /// Builds this layout rooted at `root`. Touches nothing on disk;
+            /// call `create_all` on the result to create it.
             pub fn at(
                 root: impl ::std::convert::Into<::std::path::PathBuf>,
             ) -> #krate::Dir<Self> {
@@ -45,12 +50,11 @@ fn build_field(field: &LayoutField, krate: &Path) -> TokenStream {
         },
         FieldKind::File(seed) => {
             let seed = match seed {
-                SeedKind::Skip => quote! { #krate::Seed::Skip },
-                SeedKind::Empty => quote! { #krate::Seed::Empty },
-                SeedKind::Content(expr) => quote! { #krate::Seed::Content(#expr) },
+                SeedKind::Skip => quote! { #krate::__private::Seed::Skip },
+                SeedKind::Content(expr) => quote! { #krate::__private::Seed::Content(#expr) },
             };
             quote! {
-                #krate::File::new(path.join(#name), #seed)
+                #krate::__private::new_file(path.join(#name), #seed)
             }
         }
     };
@@ -58,11 +62,11 @@ fn build_field(field: &LayoutField, krate: &Path) -> TokenStream {
     quote! { #ident: #value }
 }
 
-fn create_call(field: &LayoutField) -> TokenStream {
+fn create_call(field: &LayoutField, krate: &Path) -> TokenStream {
     let ident = &field.ident;
 
     match field.kind {
-        FieldKind::Dir => quote! { self.#ident.create_all_with(force)?; },
-        FieldKind::File(_) => quote! { self.#ident.create_for_bulk(force)?; },
+        FieldKind::Dir => quote! { #krate::__private::create_dir(&self.#ident, force)?; },
+        FieldKind::File(_) => quote! { #krate::__private::create_file(&self.#ident, force)?; },
     }
 }

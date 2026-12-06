@@ -11,16 +11,27 @@ use crate::error::{LayoutError, Result};
 pub enum Seed {
     /// Never written by the layout: it only records where the file lives (the
     /// default). Neither `Dir::create_all` nor `File::create` /
-    /// `File::force_create` touch it, so an existing file is never truncated.
+    /// `File::create_overwriting` touch it, so an existing file is never truncated.
     #[default]
     Skip,
-    /// Create it empty.
-    Empty,
-    /// Create it with this content.
+    /// Create it with this content. An empty string creates an empty file.
     Content(&'static str),
 }
 
-/// A file declared in a layout: where it lives and how it is seeded.
+/// A file in a layout: its path, and optionally the content it is created with.
+///
+/// What the layout does with the file is chosen with a `#[layout(...)]`
+/// attribute on the field:
+///
+/// - `content = "..."` or `content_file = "path"`: the layout creates the file
+///   with this content.
+/// - `empty`: the layout creates an empty file.
+/// - none of these: the layout only records where the file lives and never
+///   creates or modifies it. Use this for files that another part of your
+///   program writes.
+///
+/// A `File` is obtained as a field of a layout; it is not constructed
+/// directly.
 #[derive(Debug, Clone)]
 pub struct File {
     path: PathBuf,
@@ -34,34 +45,42 @@ impl AsRef<Path> for File {
 }
 
 impl File {
-    /// Used by the generated `build(...)` code, not usually called by hand.
-    pub fn new(path: impl Into<PathBuf>, seed: Seed) -> Self {
+    /// Used by `__private::new_file`; not part of the public API.
+    pub(crate) fn new(path: impl Into<PathBuf>, seed: Seed) -> Self {
         Self {
             path: path.into(),
             seed,
         }
     }
 
+    /// The file's path, which is the root joined with the names of every
+    /// directory above it and the file's own name.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn seed(&self) -> Seed {
-        self.seed
-    }
-
     /// True for `Seed::Skip` files, which the layout never writes.
-    pub fn is_skipped(&self) -> bool {
+    pub(crate) fn is_skipped(&self) -> bool {
         self.seed == Seed::Skip
     }
 
+    /// Returns `true` if the path exists and is a file.
     pub fn exists(&self) -> bool {
         self.path.is_file()
     }
 
-    /// Creates the file if it is missing. An existing file is left untouched.
+    /// Creates the file with its seed content, and any missing parent
+    /// directories, if the file does not exist yet. An existing file is left
+    /// untouched.
     ///
-    /// Does nothing for a `Seed::Skip` file.
+    /// Does nothing for a file that has no seed content (see [`File`]).
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NotAFile`] if a directory is at this path.
+    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. The file
+    ///   was created by this call, so a partly written one is removed again.
     pub fn create(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());
@@ -96,10 +115,23 @@ impl File {
         }
     }
 
-    /// Writes the file even if it already exists, replacing its contents.
+    /// Writes the file with its seed content, and creates any missing parent
+    /// directories, replacing the content of an existing file.
     ///
-    /// Does nothing for a `Seed::Skip` file, so it can never truncate one.
-    pub fn force_create(&self) -> Result<()> {
+    /// Does nothing for a file that has no seed content, so it can never
+    /// truncate a file the layout only tracks.
+    ///
+    /// The write is not atomic. An existing file is truncated before the new
+    /// content is written, so a failed write can leave it empty or partly
+    /// written, and the previous content is not restored.
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NotAFile`] if a directory is at this path.
+    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. Unlike
+    ///   [`create`](File::create), nothing is cleaned up afterwards.
+    pub fn create_overwriting(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());
         }
@@ -113,11 +145,10 @@ impl File {
         fs::write(&self.path, self.content()).map_err(|source| self.write_error(source))
     }
 
-    /// Used by the generated `create_children`.
-    #[doc(hidden)]
-    pub fn create_for_bulk(&self, force: bool) -> Result<()> {
+    /// Used by the generated `create_children`, through `__private`.
+    pub(crate) fn create_for_bulk(&self, force: bool) -> Result<()> {
         if force {
-            self.force_create()
+            self.create_overwriting()
         } else {
             self.create()
         }
@@ -126,7 +157,7 @@ impl File {
     fn content(&self) -> &'static str {
         match self.seed {
             Seed::Content(text) => text,
-            Seed::Empty | Seed::Skip => "",
+            Seed::Skip => "",
         }
     }
 
@@ -174,9 +205,9 @@ mod tests {
         fs::write(existing.path(), "keep me")?;
         let missing = File::new(dir.join("missing.txt"), Seed::Skip);
 
-        existing.force_create()?;
+        existing.create_overwriting()?;
         existing.create()?;
-        missing.force_create()?;
+        missing.create_overwriting()?;
         missing.create()?;
 
         assert_eq!(fs::read_to_string(existing.path())?, "keep me");
@@ -186,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn create_keeps_existing_and_force_create_replaces() -> TestResult {
+    fn create_keeps_existing_and_create_overwriting_replaces() -> TestResult {
         let dir = temp_dir()?;
         let file = File::new(dir.join("sub").join("a.txt"), Seed::Content("new"));
 
@@ -197,7 +228,7 @@ mod tests {
         file.create()?;
         assert_eq!(fs::read_to_string(file.path())?, "old");
 
-        file.force_create()?;
+        file.create_overwriting()?;
         assert_eq!(fs::read_to_string(file.path())?, "new");
         fs::remove_dir_all(dir)?;
         Ok(())
@@ -206,12 +237,12 @@ mod tests {
     #[test]
     fn directory_in_the_way_is_an_error() -> TestResult {
         let dir = temp_dir()?;
-        let file = File::new(dir.join("a"), Seed::Empty);
+        let file = File::new(dir.join("a"), Seed::Content(""));
         fs::create_dir(file.path())?;
 
         assert!(matches!(file.create(), Err(LayoutError::NotAFile { .. })));
         assert!(matches!(
-            file.force_create(),
+            file.create_overwriting(),
             Err(LayoutError::NotAFile { .. })
         ));
         fs::remove_dir_all(dir)?;

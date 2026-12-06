@@ -44,13 +44,28 @@ use syn::{DeriveInput, parse_macro_input};
 /// `content`, `content_file` and `empty` are mutually exclusive, and no
 /// attribute may be given twice.
 ///
+/// # Generated code
+///
+/// For a struct `Project`, the derive generates:
+///
+/// - `impl Layout for Project`, which lets `Project` be used as `Dir<Project>`
+///   and as the layout of a nested directory.
+/// - `Project::at(root)`, which returns a `Dir<Project>` rooted at `root`.
+///   It only computes paths; nothing is created until you call a `create`
+///   method on the result.
+///
+/// The derive accepts only structs with named fields, and only fields of type
+/// `File`, `Dir` or `Dir<T>` (see "Field types" below).
+///
 /// # Names
 ///
-/// A name, explicit or derived, must be a single path component: not empty,
-/// not `.` or `..`, no `/`, `\` or `:`, no NUL, and no trailing `.` or space.
+/// A name, explicit or derived, must be a single path component that Windows
+/// can create, as checked by `fwin_path_name::validate_component`: not empty,
+/// not `.` or `..`, at most 255 UTF-16 code units, none of `< > : " / \ | ? *`
+/// or control characters, no trailing `.` or space, and not a reserved device
+/// name such as `CON` or `COM1` (with or without an extension).
 /// Two fields may not resolve to the same name; names are compared
-/// case-insensitively because Windows paths are. Windows reserved device
-/// names such as `CON` are not checked.
+/// case-insensitively because Windows paths are.
 ///
 /// # Field types
 ///

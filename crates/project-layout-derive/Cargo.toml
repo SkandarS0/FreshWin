@@ -9,11 +9,11 @@ publish.workspace = true
 proc-macro = true
 
 [dependencies]
+fwin-path-name = { path = "../path-name" }
 syn = "3.0"
 quote = "1.0"
 proc-macro2 = "1.0"
 heck = "0.5"
-thiserror.workspace = true
 
 [lints]
 workspace = true
