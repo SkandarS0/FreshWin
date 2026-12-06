@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use fwin_path_name::validate_component;
 use proc_macro2::Span;
 use syn::{
     Attribute, Data, DeriveInput, Error, Expr, Field, Fields, Ident, LitStr, Path, Result, Type,
@@ -32,22 +33,6 @@ pub enum FieldKind {
 pub enum SeedKind {
     Skip,
     Content(Expr),
-}
-
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum NameError {
-    #[error("must not be empty")]
-    Empty,
-    #[error("must not be `.` or `..`")]
-    DotOrDotDot,
-    #[error("must be a single path component, without `/` or `\\`")]
-    Separator,
-    #[error("must not contain `:` (drive prefixes and NTFS streams)")]
-    Colon,
-    #[error("must not contain NUL")]
-    Nul,
-    #[error("must not end with `.` or a space (Windows strips them)")]
-    TrailingDotOrSpace,
 }
 
 impl LayoutInput {
@@ -113,30 +98,6 @@ fn reject_duplicate_names(fields: &[LayoutField]) -> Result<()> {
         }
     }
 
-    Ok(())
-}
-
-/// A name must be exactly one path component, so that `path.join(name)` always
-/// stays directly inside the parent directory.
-fn validate_name(name: &str) -> std::result::Result<(), NameError> {
-    if name.is_empty() {
-        return Err(NameError::Empty);
-    }
-    if name == "." || name == ".." {
-        return Err(NameError::DotOrDotDot);
-    }
-    if name.contains(['/', '\\']) {
-        return Err(NameError::Separator);
-    }
-    if name.contains(':') {
-        return Err(NameError::Colon);
-    }
-    if name.contains('\0') {
-        return Err(NameError::Nul);
-    }
-    if name.ends_with('.') || name.ends_with(' ') {
-        return Err(NameError::TrailingDotOrSpace);
-    }
     Ok(())
 }
 
@@ -292,7 +253,7 @@ impl LayoutField {
             }
         };
 
-        validate_name(&name)
+        validate_component(&name)
             .map_err(|why| Error::new(name_span, format!("invalid file name `{name}`: {why}")))?;
 
         if !is_file_type(&field.ty)? {
@@ -336,37 +297,5 @@ impl LayoutField {
 fn content_file_expr(path: &LitStr) -> Expr {
     syn::parse_quote_spanned! { path.span() =>
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #path))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{NameError, validate_name};
-
-    #[test]
-    fn accepts_plain_names() {
-        for name in ["a", "Cargo.toml", ".gitignore", "my file", "a.b.c"] {
-            assert_eq!(validate_name(name), Ok(()), "`{name}` should be valid");
-        }
-    }
-
-    #[test]
-    fn rejects_names_that_are_not_one_component() {
-        let cases = [
-            ("", NameError::Empty),
-            (".", NameError::DotOrDotDot),
-            ("..", NameError::DotOrDotDot),
-            ("/etc/x", NameError::Separator),
-            ("a/b", NameError::Separator),
-            ("a\\b", NameError::Separator),
-            ("C:x", NameError::Colon),
-            ("a:stream", NameError::Colon),
-            ("a\0b", NameError::Nul),
-            ("a.", NameError::TrailingDotOrSpace),
-            ("a ", NameError::TrailingDotOrSpace),
-        ];
-        for (name, expected) in cases {
-            assert_eq!(validate_name(name), Err(expected), "`{name}`");
-        }
     }
 }
