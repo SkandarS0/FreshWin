@@ -45,6 +45,10 @@ impl<T> Dir<T> {
 }
 
 impl<T: Layout> Dir<T> {
+    /// Computes every child path under `path`. Touches nothing on disk.
+    ///
+    /// Prefer the `at` constructor that `#[derive(Layout)]` generates.
+    #[doc(hidden)]
     pub fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let children = T::build(&path);

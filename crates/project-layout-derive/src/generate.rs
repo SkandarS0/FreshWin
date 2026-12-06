@@ -26,6 +26,8 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
         }
 
         impl #ident {
+            /// Builds this layout rooted at `root`. Touches nothing on disk;
+            /// call `create_all` on the result to create it.
             pub fn at(
                 root: impl ::std::convert::Into<::std::path::PathBuf>,
             ) -> #krate::Dir<Self> {
