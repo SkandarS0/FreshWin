@@ -5,6 +5,8 @@
 //! This crate has no dependencies, so any crate in the workspace, including
 //! the proc-macro crate, can use it without creating a dependency cycle.
 
+#![warn(missing_docs)]
+
 use std::fmt;
 
 /// Windows limits a single component to 255 UTF-16 code units.
@@ -21,14 +23,19 @@ const FORBIDDEN_CHARS: &str = "<>:\"/\\|?*";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NameError {
+    /// The name is the empty string.
     Empty,
+    /// The name is `.` or `..`, which would leave the directory it is joined to.
     DotOrDotDot,
+    /// The name is longer than Windows allows for one component.
     TooLong {
+        /// The maximum length, in UTF-16 code units.
         max: usize,
     },
     /// A path separator, `:`, another character Windows forbids, or a control
     /// character (including NUL).
     InvalidChar(char),
+    /// The name ends with a dot or a space, which Windows silently removes.
     TrailingDotOrSpace,
     /// A reserved device name such as `CON` or `COM1`. Carries the full name.
     Reserved(String),
@@ -51,9 +58,34 @@ impl fmt::Display for NameError {
 
 impl std::error::Error for NameError {}
 
-/// Checks that `name` is exactly one path component, so that
-/// `path.join(name)` always stays directly inside the parent directory, and
-/// that Windows can create it.
+/// Checks that `name` is exactly one path component that Windows can create.
+///
+/// A valid name is non-empty, is not `.` or `..`, is at most 255 UTF-16 code
+/// units long, contains none of `< > : " / \ | ? *` and no control
+/// characters, does not end with a dot or a space, and is not a reserved
+/// device name such as `CON`, `NUL`, `COM1` or `LPT1` (with or without an
+/// extension, so `nul.txt` is reserved too).
+///
+/// Because it is a single component, `path.join(name)` always stays directly
+/// inside `path`. Names that start with a dot, such as `.gitignore`, and names
+/// with several dots, such as `a.b.c`, are valid.
+///
+/// # Errors
+///
+/// Returns the first rule the name breaks, as a [`NameError`].
+///
+/// # Examples
+///
+/// ```
+/// use fwin_path_name::{NameError, validate_component};
+///
+/// assert_eq!(validate_component("Cargo.toml"), Ok(()));
+/// assert_eq!(validate_component("a/b"), Err(NameError::InvalidChar('/')));
+/// assert_eq!(
+///     validate_component("nul.txt"),
+///     Err(NameError::Reserved("nul.txt".into())),
+/// );
+/// ```
 pub fn validate_component(name: &str) -> Result<(), NameError> {
     if name.is_empty() {
         return Err(NameError::Empty);

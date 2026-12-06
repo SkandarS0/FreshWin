@@ -18,7 +18,20 @@ pub enum Seed {
     Content(&'static str),
 }
 
-/// A file declared in a layout: where it lives and how it is seeded.
+/// A file in a layout: its path, and optionally the content it is created with.
+///
+/// What the layout does with the file is chosen with a `#[layout(...)]`
+/// attribute on the field:
+///
+/// - `content = "..."` or `content_file = "path"`: the layout creates the file
+///   with this content.
+/// - `empty`: the layout creates an empty file.
+/// - none of these: the layout only records where the file lives and never
+///   creates or modifies it. Use this for files that another part of your
+///   program writes.
+///
+/// A `File` is obtained as a field of a layout; it is not constructed
+/// directly.
 #[derive(Debug, Clone)]
 pub struct File {
     path: PathBuf,
@@ -40,6 +53,8 @@ impl File {
         }
     }
 
+    /// The file's path, which is the root joined with the names of every
+    /// directory above it and the file's own name.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -49,13 +64,23 @@ impl File {
         self.seed == Seed::Skip
     }
 
+    /// Returns `true` if the path exists and is a file.
     pub fn exists(&self) -> bool {
         self.path.is_file()
     }
 
-    /// Creates the file if it is missing. An existing file is left untouched.
+    /// Creates the file with its seed content, and any missing parent
+    /// directories, if the file does not exist yet. An existing file is left
+    /// untouched.
     ///
-    /// Does nothing for a `Seed::Skip` file.
+    /// Does nothing for a file that has no seed content (see [`File`]).
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NotAFile`] if a directory is at this path.
+    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. A file that
+    ///   was only partly written is removed again.
     pub fn create(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());
@@ -90,9 +115,17 @@ impl File {
         }
     }
 
-    /// Writes the file even if it already exists, replacing its contents.
+    /// Writes the file with its seed content, and creates any missing parent
+    /// directories, replacing the content of an existing file.
     ///
-    /// Does nothing for a `Seed::Skip` file, so it can never truncate one.
+    /// Does nothing for a file that has no seed content, so it can never
+    /// truncate a file the layout only tracks.
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NotAFile`] if a directory is at this path.
+    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written.
     pub fn create_overwriting(&self) -> Result<()> {
         if self.is_skipped() {
             return Ok(());

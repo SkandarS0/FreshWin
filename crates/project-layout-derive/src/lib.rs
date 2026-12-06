@@ -44,6 +44,19 @@ use syn::{DeriveInput, parse_macro_input};
 /// `content`, `content_file` and `empty` are mutually exclusive, and no
 /// attribute may be given twice.
 ///
+/// # Generated code
+///
+/// For a struct `Project`, the derive generates:
+///
+/// - `impl Layout for Project`, which lets `Project` be used as `Dir<Project>`
+///   and as the layout of a nested directory.
+/// - `Project::at(root)`, which returns a `Dir<Project>` rooted at `root`.
+///   It only computes paths; nothing is created until you call a `create`
+///   method on the result.
+///
+/// The derive accepts only structs with named fields, and only fields of type
+/// `File`, `Dir` or `Dir<T>` (see "Field types" below).
+///
 /// # Names
 ///
 /// A name, explicit or derived, must be a single path component that Windows
