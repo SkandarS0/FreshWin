@@ -1,10 +1,15 @@
 use std::{
+    ffi::OsStr,
+    fmt,
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-use crate::error::{LayoutError, Result};
+use crate::{
+    error::{LayoutError, Result},
+    layout::Overwrite,
+};
 
 /// What the layout does with a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,6 +46,18 @@ pub struct File {
 impl AsRef<Path> for File {
     fn as_ref(&self) -> &Path {
         &self.path
+    }
+}
+
+impl AsRef<OsStr> for File {
+    fn as_ref(&self) -> &OsStr {
+        self.path.as_os_str()
+    }
+}
+
+impl fmt::Display for File {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.path.display(), f)
     }
 }
 
@@ -86,7 +103,47 @@ impl File {
             return Ok(());
         }
         self.create_parent()?;
+        self.write_new()
+    }
 
+    /// Writes the file with its seed content, and creates any missing parent
+    /// directories, replacing the content of an existing file.
+    ///
+    /// Does nothing for a file that has no seed content, so it can never
+    /// truncate a file the layout only tracks.
+    ///
+    /// The write is not atomic. An existing file is truncated before the new
+    /// content is written, so a failed write can leave it empty or partly
+    /// written, and the previous content is not restored.
+    ///
+    /// # Errors
+    ///
+    /// - [`LayoutError::NotAFile`] if a directory is at this path.
+    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
+    /// - [`LayoutError::WriteFile`] if the file cannot be written. Unlike
+    ///   [`create`](File::create), nothing is cleaned up afterwards.
+    pub fn create_overwriting(&self) -> Result<()> {
+        if self.is_skipped() {
+            return Ok(());
+        }
+        self.create_parent()?;
+        self.write_over()
+    }
+
+    /// Used by the generated `create_children`, through `__private`.
+    pub(crate) fn create_for_bulk(&self, overwrite: Overwrite) -> Result<()> {
+        if self.is_skipped() {
+            return Ok(());
+        }
+        // The parent `Dir` was created just before its children, so it is not
+        // created again for every file.
+        match overwrite {
+            Overwrite::Replace => self.write_over(),
+            Overwrite::Keep => self.write_new(),
+        }
+    }
+
+    fn write_new(&self) -> Result<()> {
         // `create_new` makes "does it exist?" and "create it" one atomic step.
         match OpenOptions::new()
             .write(true)
@@ -115,43 +172,17 @@ impl File {
         }
     }
 
-    /// Writes the file with its seed content, and creates any missing parent
-    /// directories, replacing the content of an existing file.
-    ///
-    /// Does nothing for a file that has no seed content, so it can never
-    /// truncate a file the layout only tracks.
-    ///
-    /// The write is not atomic. An existing file is truncated before the new
-    /// content is written, so a failed write can leave it empty or partly
-    /// written, and the previous content is not restored.
-    ///
-    /// # Errors
-    ///
-    /// - [`LayoutError::NotAFile`] if a directory is at this path.
-    /// - [`LayoutError::CreateDir`] if a parent directory cannot be created.
-    /// - [`LayoutError::WriteFile`] if the file cannot be written. Unlike
-    ///   [`create`](File::create), nothing is cleaned up afterwards.
-    pub fn create_overwriting(&self) -> Result<()> {
-        if self.is_skipped() {
-            return Ok(());
-        }
-        if self.path.is_dir() {
-            return Err(LayoutError::NotAFile {
-                path: self.path.clone(),
-            });
-        }
-        self.create_parent()?;
-
-        fs::write(&self.path, self.content()).map_err(|source| self.write_error(source))
-    }
-
-    /// Used by the generated `create_children`, through `__private`.
-    pub(crate) fn create_for_bulk(&self, force: bool) -> Result<()> {
-        if force {
-            self.create_overwriting()
-        } else {
-            self.create()
-        }
+    fn write_over(&self) -> Result<()> {
+        // Only look at the path after a failure: the common case is a plain write.
+        fs::write(&self.path, self.content()).map_err(|source| {
+            if self.path.is_dir() {
+                LayoutError::NotAFile {
+                    path: self.path.clone(),
+                }
+            } else {
+                self.write_error(source)
+            }
+        })
     }
 
     fn content(&self) -> &'static str {

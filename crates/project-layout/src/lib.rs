@@ -52,6 +52,37 @@
 //!   on the derive macro.
 //! - [`LayoutError`] is returned when something cannot be created.
 //!
+//! # Using paths
+//!
+//! You rarely need `.path()`. A borrowed [`File`] or [`Dir`] can be passed
+//! anywhere a path is accepted:
+//!
+//! ```no_run
+//! # use fwin_project_layout::{Dir, File, Layout};
+//! # #[derive(Layout)]
+//! # struct Project { #[layout(empty)] config: File, logs: Dir }
+//! # fn main() -> std::io::Result<()> {
+//! let project = Project::at("my-project");
+//!
+//! // Anything that takes `impl AsRef<Path>` accepts `&File` and `&Dir`.
+//! let text = std::fs::read_to_string(&project.config)?;
+//! let backup = std::path::Path::new("backup").join(&project.logs);
+//!
+//! // Anything that takes `impl AsRef<OsStr>` does too.
+//! std::process::Command::new("notepad").arg(&project.config).status()?;
+//!
+//! // Both implement `Display`, and `PathBuf::from(&x)` works through `AsRef<OsStr>`.
+//! println!("config is at {}", project.config);
+//! let owned = std::path::PathBuf::from(&project.logs);
+//! # let _ = (text, backup, owned);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Pass a reference (`&project.config`), because the field cannot be moved
+//! out of a [`Dir`]. For a child that the layout does not declare, such as a
+//! folder named by the user, use [`Dir::join`].
+//!
 //! # Behavior
 //!
 //! - **Describing is free.** `Project::at(root)` and everything reachable from
@@ -66,11 +97,14 @@
 //!   program writes.
 //! - **Creation is not transactional.** Creation stops at the first error, in
 //!   field declaration order. Whatever was created before the error stays on
-//!   disk.
+//!   disk. Replacing a file is not atomic either: a failed overwrite can leave
+//!   the file empty or partly written.
 //! - **Names are checked at compile time.** Every name must be a single path
 //!   component that Windows can create, and two fields may not resolve to the
 //!   same name when compared case-insensitively. A violation is a compile
 //!   error that points at the field.
+
+#![warn(missing_docs)]
 
 mod dir;
 mod error;
@@ -90,17 +124,18 @@ pub mod __private {
     use std::path::PathBuf;
 
     pub use crate::file::Seed;
+    pub use crate::layout::Overwrite;
     use crate::{Dir, File, Layout, LayoutError};
 
     pub fn new_file(path: PathBuf, seed: Seed) -> File {
         File::new(path, seed)
     }
 
-    pub fn create_dir<T: Layout>(dir: &Dir<T>, force: bool) -> Result<(), LayoutError> {
-        dir.create_all_with(force)
+    pub fn create_dir<T: Layout>(dir: &Dir<T>, overwrite: Overwrite) -> Result<(), LayoutError> {
+        dir.create_all_with(overwrite)
     }
 
-    pub fn create_file(file: &File, force: bool) -> Result<(), LayoutError> {
-        file.create_for_bulk(force)
+    pub fn create_file(file: &File, overwrite: Overwrite) -> Result<(), LayoutError> {
+        file.create_for_bulk(overwrite)
     }
 }
