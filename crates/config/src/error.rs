@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 /// reporters (anyhow, eyre, miette) from showing the same text twice.
 /// Match on the variant, or use [`ConfigError::root`], to reach the cause.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ConfigError {
     #[error("failed to read config: {0}")]
     Read(std::io::Error),
