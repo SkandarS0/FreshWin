@@ -21,7 +21,7 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
 
             fn create_children(
                 &self,
-                force: bool,
+                overwrite: #krate::__private::Overwrite,
             ) -> ::std::result::Result<(), #krate::LayoutError> {
                 #(#create_calls)*
                 ::std::result::Result::Ok(())
@@ -66,7 +66,7 @@ fn create_call(field: &LayoutField, krate: &Path) -> TokenStream {
     let ident = &field.ident;
 
     match field.kind {
-        FieldKind::Dir => quote! { #krate::__private::create_dir(&self.#ident, force)?; },
-        FieldKind::File(_) => quote! { #krate::__private::create_file(&self.#ident, force)?; },
+        FieldKind::Dir => quote! { #krate::__private::create_dir(&self.#ident, overwrite)?; },
+        FieldKind::File(_) => quote! { #krate::__private::create_file(&self.#ident, overwrite)?; },
     }
 }

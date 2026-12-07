@@ -1,12 +1,13 @@
 use std::{
-    fs,
+    ffi::OsStr,
+    fmt, fs,
     ops::Deref,
     path::{Path, PathBuf},
 };
 
 use crate::{
     error::{LayoutError, Result},
-    layout::Layout,
+    layout::{Layout, Overwrite},
 };
 
 /// A directory in a layout: its path, plus the children declared by `T`.
@@ -32,11 +33,33 @@ impl<T> AsRef<Path> for Dir<T> {
     }
 }
 
+impl<T> AsRef<OsStr> for Dir<T> {
+    fn as_ref(&self) -> &OsStr {
+        self.path.as_os_str()
+    }
+}
+
+impl<T> fmt::Display for Dir<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.path.display(), f)
+    }
+}
+
 impl<T> Dir<T> {
     /// The directory's path, which is the root joined with the names of every
     /// directory above it.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Joins `name` onto this directory's path, for a child that the layout
+    /// does not declare, such as a project folder named by the user.
+    ///
+    /// The name is not checked. Validate input from users first, for example
+    /// with `fwin-path-name`: a name like `..` leaves this directory, and an
+    /// absolute name replaces the whole path.
+    pub fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.path.join(name)
     }
 
     /// Returns `true` if the path exists and is a directory.
@@ -54,15 +77,17 @@ impl<T> Dir<T> {
     /// - [`LayoutError::NotADirectory`] if a file is at this path.
     /// - [`LayoutError::CreateDir`] if the directory cannot be created.
     pub fn create(&self) -> Result<()> {
-        if self.path.is_file() {
-            return Err(LayoutError::NotADirectory {
-                path: self.path.clone(),
-            });
-        }
-
-        fs::create_dir_all(&self.path).map_err(|source| LayoutError::CreateDir {
-            path: self.path.clone(),
-            source,
+        fs::create_dir_all(&self.path).map_err(|source| {
+            if self.path.is_file() {
+                LayoutError::NotADirectory {
+                    path: self.path.clone(),
+                }
+            } else {
+                LayoutError::CreateDir {
+                    path: self.path.clone(),
+                    source,
+                }
+            }
         })
     }
 }
@@ -92,7 +117,7 @@ impl<T: Layout> Dir<T> {
     /// Stops at the first failure and returns it. Anything created before the
     /// failure is not removed. See [`LayoutError`] for the possible errors.
     pub fn create_all(&self) -> Result<()> {
-        self.create_all_with(false)
+        self.create_all_with(Overwrite::Keep)
     }
 
     /// Like [`create_all`](Dir::create_all), but replaces the content of
@@ -108,12 +133,12 @@ impl<T: Layout> Dir<T> {
     /// being replaced can be left empty or partly written (see
     /// [`File::create_overwriting`]).
     pub fn create_all_overwriting(&self) -> Result<()> {
-        self.create_all_with(true)
+        self.create_all_with(Overwrite::Replace)
     }
 
-    pub(crate) fn create_all_with(&self, force: bool) -> Result<()> {
+    pub(crate) fn create_all_with(&self, overwrite: Overwrite) -> Result<()> {
         self.create()?;
-        self.children.create_children(force)
+        self.children.create_children(overwrite)
     }
 }
 
