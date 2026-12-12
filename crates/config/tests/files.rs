@@ -117,3 +117,26 @@ fn project_update_works_too() -> TestResult {
     assert_eq!(ProjectConfig::read(&path)?.description, "hello");
     Ok(())
 }
+#[test]
+fn read_or_default_returns_default_only_when_missing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.toml");
+
+    assert_eq!(AppConfig::read_or_default(&path)?, AppConfig::default());
+
+    fs::write(&path, "not toml = = =")?;
+    assert!(AppConfig::read_or_default(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn update_or_default_creates_file_and_parents() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("home").join("fwin.toml");
+
+    let config = AppConfig::update_or_default(&path, |c| c.project("demo"))?;
+
+    assert_eq!(config.project, "demo");
+    assert_eq!(AppConfig::read(&path)?, config);
+    Ok(())
+}

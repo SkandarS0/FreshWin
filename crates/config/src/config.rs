@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 
 use serde::Serialize;
@@ -56,6 +57,42 @@ pub trait Config: Serialize + Sized {
     ) -> Result<Self, ConfigError> {
         let path = path.as_ref();
         let config = edit(Self::read(path)?);
+        config.write(path)?;
+        Ok(config)
+    }
+
+    /// Reads the config file, or returns the default if the file does not
+    /// exist. Any other failure (permissions, bad TOML, newer version) is
+    /// still an error.
+    fn read_or_default(path: impl AsRef<Path>) -> Result<Self, ConfigError>
+    where
+        Self: Default,
+    {
+        match Self::read(path) {
+            Err(error)
+                if matches!(
+                    error.root(),
+                    ConfigError::Read(io) if io.kind() == io::ErrorKind::NotFound
+                ) =>
+            {
+                Ok(Self::default())
+            }
+            other => other,
+        }
+    }
+
+    /// Like [`update`](Self::update), but starts from the default when the
+    /// file does not exist yet. The write creates the file and any missing
+    /// parent directories.
+    fn update_or_default(
+        path: impl AsRef<Path>,
+        edit: impl FnOnce(Self) -> Self,
+    ) -> Result<Self, ConfigError>
+    where
+        Self: Default,
+    {
+        let path = path.as_ref();
+        let config = edit(Self::read_or_default(path)?);
         config.write(path)?;
         Ok(config)
     }
