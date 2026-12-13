@@ -29,6 +29,8 @@ Project layout:
     fwin-project.toml
     Custom\
       Registry\  Drivers\  Updates\
+      Answer\
+        autounattend.xml
     Iso\
       In\  Out\
     Logs\  Mount\  Source\  Temp\"#;
