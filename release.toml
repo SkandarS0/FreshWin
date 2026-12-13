@@ -7,9 +7,10 @@
 #      git push -u origin HEAD
 #      gh pr create --label release --title "chore(release): v0.1.0" --body "Bump version to 0.1.0."
 #
-# 2. After the PR is merged, tag the merge commit on main and push the tag.
-#    Pushing the tag starts .github/workflows/release.yaml:
-#      git switch main && git pull
+# 2. After the PR is merged, tag that exact commit on origin/main:
+#      git fetch origin
+#      git switch main
+#      git reset --hard origin/main
 #      cargo release tag --execute
 #      cargo release push --execute
 #
