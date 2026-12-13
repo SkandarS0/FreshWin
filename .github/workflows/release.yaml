@@ -34,7 +34,9 @@ jobs:
       - name: Verify tag is on main
         shell: bash
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+          git fetch origin main
+          commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
 
       - name: Verify tag matches package version
