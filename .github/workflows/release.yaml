@@ -9,7 +9,7 @@ permissions:
 
 env:
   BIN_NAME: fwin
-  BIN_CRATE_NAME: fwin-cli
+  BIN_CRATE_NAME: fwin
 
 jobs:
   build:
