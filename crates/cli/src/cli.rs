@@ -9,21 +9,28 @@ const STYLES: Styles = Styles::styled()
     .literal(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
     .placeholder(AnsiColor::Cyan.on_default());
 
-/// Create and manage Windows image customization projects
+const AFTER_LONG_HELP: &str = r#"Quick start:
+  fwin new win11 --description "Windows 11 24H2, debloated"
+  fwin where
+"#;
+
+/// Customize Windows installation images
 ///
-/// A project is one folder that holds everything fwin needs to customize a
-/// Windows installation image: the source ISO, an unattended-install answer
-/// file, drivers, updates and registry changes, plus folders for mounting and
-/// logs.
+/// fwin keeps everything for one image in a project folder: the source ISO,
+/// an unattended-install answer file (autounattend.xml), drivers, updates and
+/// registry changes, plus folders for mounting and logs.
 ///
 /// Projects are created under `<HOME>/Projects`. HOME is the first of:
 /// `--home`, the FWIN_HOME environment variable, the nearest directory
-/// containing `fwin.toml`, or `%USERPROFILE%\fwin`.
+/// containing `fwin.toml`, or `%USERPROFILE%\fwin`. Run `fwin where` to see
+/// which one is in use.
+///
 /// Run `fwin <COMMAND> --help` for the details of one command.
 #[derive(Debug, Parser)]
 #[command(arg_required_else_help = true)]
 #[command(styles = STYLES)]
 #[command(version)]
+#[command(after_long_help = AFTER_LONG_HELP)]
 pub struct Cli {
     /// Options that apply to every command.
     #[command(flatten)]

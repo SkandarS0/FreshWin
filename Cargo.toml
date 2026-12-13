@@ -3,10 +3,10 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.0"
 edition = "2024"
 repository = "https://github.com/SkandarS0/FreshWin"
-publish = false
+license = "MIT or Apache-2.0"
+rust-version = "1.90.0"
 
 [workspace.dependencies]
 thiserror = { version = "2.0" }

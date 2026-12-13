@@ -1,9 +1,13 @@
 [package]
 name = "fwin-path-name"
-version.workspace = true
+version = "0.0.0"
+description = "Checks that a string is a safe single path component on Windows"
 edition.workspace = true
 repository.workspace = true
-publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+keywords = ["windows", "path", "filename", "validation"]
+categories = ["filesystem"]
 
 [lints]
 workspace = true
