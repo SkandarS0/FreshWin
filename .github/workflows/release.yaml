@@ -56,7 +56,7 @@ jobs:
       - name: Zip
         run: |
           $target = '${{ matrix.target }}'
-          $zip = "${{ env.BIN_NAME }}-$env:GITHUB_REF_NAME-$target.zip"
+          $zip = "${{ env.BIN_NAME }}-$target.zip"
           Compress-Archive -Path "target/$target/release/${{ env.BIN_NAME }}.exe" -DestinationPath $zip
           "ZIP=$zip" >> $env:GITHUB_ENV
 
