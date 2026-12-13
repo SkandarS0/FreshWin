@@ -1,5 +1,5 @@
 [package]
-name = "fwin"
+name = "fwin-cli"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -21,7 +21,7 @@ name = "fwin"
 path = "src/main.rs"
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-url = "{ repo }/releases/download/{ version }/fwin-{ target }.zip"
 pkg-fmt = "zip"
 bin-dir = "{ bin }{ binary-ext }"
 
