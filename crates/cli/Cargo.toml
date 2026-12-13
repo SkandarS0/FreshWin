@@ -27,7 +27,7 @@ bin-dir = "{ bin }{ binary-ext }"
 
 [package.metadata.release]
 tag = true
-tag-prefix = ""
+tag-name = "v{{version}}"
 tag-message = "{{tag_name}}"
 
 [lints]
