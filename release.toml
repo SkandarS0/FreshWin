@@ -1,0 +1,25 @@
+# cargo-release settings. main is protected, so a release takes two runs.
+# Install the tool once: cargo binstall cargo-release
+#
+# 1. Bump the version in a PR (without tagging):
+#      git switch -c release/v0.1.0
+#      cargo release 0.1.0 --no-tag --no-push --execute
+#      git push -u origin HEAD
+#      gh pr create --label release --title "chore(release): v0.1.0" --body "Bump version to 0.1.0."
+#
+# 2. After the PR is merged, tag the merge commit on main and push the tag.
+#    Pushing the tag starts .github/workflows/release.yaml:
+#      git switch main && git pull
+#      cargo release tag --execute
+#      cargo release push --execute
+#
+# Without --execute, cargo release only does a dry run. The tag itself is
+# configured in crates/cli/Cargo.toml, the only crate that gets one.
+
+allow-branch = ["main", "release/*"]
+shared-version = true
+sign-commit = true
+sign-tag = true
+publish = false
+tag = false
+pre-release-commit-message = "chore(release): v{{version}}"

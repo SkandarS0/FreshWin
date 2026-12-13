@@ -25,5 +25,10 @@ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ targe
 pkg-fmt = "zip"
 bin-dir = "{ bin }{ binary-ext }"
 
+[package.metadata.release]
+tag = true
+tag-prefix = ""
+tag-message = "{{tag_name}}"
+
 [lints]
 workspace = true
