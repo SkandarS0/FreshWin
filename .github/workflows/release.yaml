@@ -2,7 +2,9 @@ name: Release
 
 on:
   push:
-    tags: [ "*" ]
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
 
 permissions:
   contents: read
@@ -34,7 +36,9 @@ jobs:
       - name: Verify tag is on main
         shell: bash
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+          git fetch --no-tags origin main
+          commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
 
       - name: Verify tag matches package version
@@ -45,7 +49,7 @@ jobs:
           if (-not $pkg) {
             throw "Package '$env:BIN_CRATE_NAME' not found in cargo metadata."
           }
-          $expectedTag = "v$($pkg.version)"
+          $expectedTag = $pkg.version
           if ($env:GITHUB_REF_NAME -cne $expectedTag) {
             throw "Tag $env:GITHUB_REF_NAME does not match package version $expectedTag."
           }

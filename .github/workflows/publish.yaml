@@ -1,0 +1,88 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
+      - "fwin-*-[0-9]+.[0-9]+.[0-9]+"
+      - "fwin-*-[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      crate: ${{ steps.tag.outputs.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
+        with:
+          cache: false
+
+      - name: Verify tag is on main
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+
+      - name: Verify tag matches crate version
+        id: tag
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $semver = '\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?'
+          if ($tag -cmatch "^($semver)$") {
+            $name = 'fwin-cli'
+            $version = $Matches[1]
+          } elseif ($tag -cmatch "^(?<crate>.+)-(?<version>$semver)$") {
+            $name = $Matches.crate
+            $version = $Matches.version
+          } else {
+            throw "Tag '$tag' is not a crate version."
+          }
+          $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $pkg = $metadata.packages | Where-Object { $_.name -eq $name }
+          if (-not $pkg) {
+            throw "Package '$name' not found in cargo metadata."
+          }
+          if ($pkg.version -cne $version) {
+            throw "Tag $tag does not match $name version $($pkg.version)."
+          }
+          "crate=$($pkg.name)" >> $env:GITHUB_OUTPUT
+
+  publish:
+    name: Publish
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
+        with:
+          cache: false
+
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+
+      - name: Publish crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish -p ${{ needs.verify.outputs.crate }} --locked
