@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 repository = "https://github.com/SkandarS0/FreshWin"
-license = "MIT or Apache-2.0"
+license = "MIT OR Apache-2.0"
 rust-version = "1.90.0"
 
 [workspace.dependencies]
