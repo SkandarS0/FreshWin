@@ -2,14 +2,14 @@ name: Release
 
 on:
   push:
-    tags: [ "v*" ]
+    tags: [ "[0-9]+.[0-9]+.[0-9]+*" ]
 
 permissions:
   contents: read
 
 env:
   BIN_NAME: fwin
-  BIN_CRATE_NAME: fwin
+  BIN_CRATE_NAME: fwin-cli
 
 jobs:
   build:
@@ -45,7 +45,7 @@ jobs:
           if (-not $pkg) {
             throw "Package '$env:BIN_CRATE_NAME' not found in cargo metadata."
           }
-          $expectedTag = "v$($pkg.version)"
+          $expectedTag = "$($pkg.version)"
           if ($env:GITHUB_REF_NAME -cne $expectedTag) {
             throw "Tag $env:GITHUB_REF_NAME does not match package version $expectedTag."
           }
@@ -56,7 +56,7 @@ jobs:
       - name: Zip
         run: |
           $target = '${{ matrix.target }}'
-          $zip = "${{ env.BIN_NAME }}-$env:GITHUB_REF_NAME-$target.zip"
+          $zip = "${{ env.BIN_NAME }}-$target.zip"
           Compress-Archive -Path "target/$target/release/${{ env.BIN_NAME }}.exe" -DestinationPath $zip
           "ZIP=$zip" >> $env:GITHUB_ENV
 
