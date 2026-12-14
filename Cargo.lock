@@ -146,7 +146,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fwin-config",
- "fwin-path-name",
+ "fwin-fs",
  "fwin-project-layout",
  "tempfile",
  "thiserror",
@@ -163,7 +163,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fwin-path-name"
+name = "fwin-fs"
 version = "0.0.0"
 
 [[package]]
@@ -178,7 +178,7 @@ dependencies = [
 name = "fwin-project-layout-derive"
 version = "0.0.0"
 dependencies = [
- "fwin-path-name",
+ "fwin-fs",
  "heck",
  "proc-macro2",
  "quote",

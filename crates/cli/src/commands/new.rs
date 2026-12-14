@@ -143,7 +143,7 @@ impl Command for NewCommandArgs {
 
 /// Value parsers for the arguments of `fwin new`.
 mod args_parser {
-    use fwin_path_name::{NameError, validate_component};
+    use fwin_fs::{NameError, validate_component};
 
     /// Why a project name was rejected.
     #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -158,7 +158,7 @@ mod args_parser {
 
     /// Checks a project name and returns it unchanged.
     ///
-    /// A project name is one valid path component (see `fwin-path-name`), and
+    /// A project name is one valid path component (see `fwin-fs`), and
     /// on top of that fwin does not allow dots in project names.
     ///
     /// # Errors

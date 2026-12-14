@@ -13,7 +13,7 @@ rust-version.workspace = true
 proc-macro = true
 
 [dependencies]
-fwin-path-name = { path = "../path-name", version = "0.0.0" }
+fwin-fs = { path = "../fs", version = "0.0.0" }
 syn = "3.0"
 quote = "1.0"
 proc-macro2 = "1.0"
