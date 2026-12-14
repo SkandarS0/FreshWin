@@ -1,15 +1,19 @@
 [package]
 name = "fwin-project-layout-derive"
+description = "Derive macro for fwin-project-layout: declare a directory tree as a Rust struct"
+keywords = ["derive", "directory", "layout", "filesystem", "scaffold"]
+categories = ["development-tools::procedural-macro-helpers", "filesystem"]
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
 
 [lib]
 proc-macro = true
 
 [dependencies]
-fwin-path-name = { path = "../path-name" }
+fwin-path-name = { path = "../path-name", version = "0.0.0" }
 syn = "3.0"
 quote = "1.0"
 proc-macro2 = "1.0"

@@ -1,0 +1,5 @@
+allow-branch = ["release/*-v*"]
+sign-commit = true
+tag = false
+pre-release-commit-message = "chore(release): {{crate_name}} v{{version}}"
+owners = ["SkandarS0"]

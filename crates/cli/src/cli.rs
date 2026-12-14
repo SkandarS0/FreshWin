@@ -9,6 +9,11 @@ const STYLES: Styles = Styles::styled()
     .literal(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
     .placeholder(AnsiColor::Cyan.on_default());
 
+const AFTER_LONG_HELP: &str = r#"Quick start:
+  fwin new win11 --description "Windows 11 24H2, debloated"
+  fwin where
+"#;
+
 /// Create and manage Windows image customization projects
 ///
 /// A project is one folder that holds everything fwin needs to customize a
@@ -24,6 +29,7 @@ const STYLES: Styles = Styles::styled()
 #[command(arg_required_else_help = true)]
 #[command(styles = STYLES)]
 #[command(version)]
+#[command(after_long_help = AFTER_LONG_HELP)]
 pub struct Cli {
     /// Options that apply to every command.
     #[command(flatten)]
