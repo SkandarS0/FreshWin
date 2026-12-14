@@ -1,0 +1,4 @@
+allow-branch = ["release/workspace-*"]
+sign-commit = true
+tag = false
+pre-release-commit-message = "chore(release): workspace crates v{{version}}"

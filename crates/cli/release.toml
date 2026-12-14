@@ -1,0 +1,5 @@
+allow-branch = ["release/cli-*"]
+sign-commit = true
+tag = true
+sign-tag = true
+pre-release-commit-message = "chore(release): cli v{{version}}"
