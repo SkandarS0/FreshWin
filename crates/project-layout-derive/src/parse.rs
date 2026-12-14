@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use crate::case::RenameRule;
-use fwin_fs::validate_component;
+use fwin_path_name::validate_component;
 use proc_macro2::Span;
 use syn::{
     Attribute, Data, DeriveInput, Error, Expr, Field, Fields, Ident, LitStr, Path, Result, Type,
     ext::IdentExt, spanned::Spanned,
 };
+
+use crate::case::RenameRule;
 
 pub struct LayoutInput {
     pub ident: Ident,

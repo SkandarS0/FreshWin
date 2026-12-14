@@ -56,7 +56,7 @@ impl<T> Dir<T> {
     /// does not declare, such as a project folder named by the user.
     ///
     /// The name is not checked. Validate input from users first, for example
-    /// with `fwin-fs`: a name like `..` leaves this directory, and an
+    /// with `fwin-path-name`: a name like `..` leaves this directory, and an
     /// absolute name replaces the whole path.
     pub fn join(&self, name: impl AsRef<Path>) -> PathBuf {
         self.path.join(name)
