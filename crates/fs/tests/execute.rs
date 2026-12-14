@@ -156,3 +156,55 @@ fn dry_run_changes_nothing_and_reports_the_plan() -> TestResult {
     assert!(!a.exists());
     Ok(())
 }
+
+fn copy(from: &Path, to: &Path, replace: bool) -> Step {
+    Step::CopyFile {
+        from: from.to_path_buf(),
+        to: to.to_path_buf(),
+        replace,
+    }
+}
+
+#[test]
+fn copy_file_copies_and_never_replaces_without_being_told() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let (from, to) = (root.path().join("a"), root.path().join("b"));
+    fs::write(&from, "data")?;
+
+    Fs::new().execute(&Plan::from(vec![copy(&from, &to, false)]))?;
+    assert_eq!(fs::read_to_string(&to)?, "data");
+
+    fs::write(&from, "newer")?;
+    let error = Fs::new()
+        .execute(&Plan::from(vec![copy(&from, &to, false)]))
+        .err()
+        .ok_or("expected an error")?;
+    assert!(matches!(error.root(), FsError::AlreadyExists(_)));
+    assert_eq!(fs::read_to_string(&to)?, "data");
+
+    Fs::new().execute(&Plan::from(vec![copy(&from, &to, true)]))?;
+    assert_eq!(fs::read_to_string(&to)?, "newer");
+    assert_eq!(fs::read_dir(root.path())?.count(), 2, "no temp file left");
+    Ok(())
+}
+
+#[test]
+fn copy_file_rejects_a_directory_source_and_a_missing_one() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let to = root.path().join("to");
+    let missing = root.path().join("missing");
+
+    let error = Fs::new()
+        .execute(&Plan::from(vec![copy(root.path(), &to, false)]))
+        .err()
+        .ok_or("expected an error")?;
+    assert!(matches!(error.root(), FsError::NotAFile(_)));
+
+    let error = Fs::new()
+        .execute(&Plan::from(vec![copy(&missing, &to, false)]))
+        .err()
+        .ok_or("expected an error")?;
+    assert_eq!(error.kind(), Some(std::io::ErrorKind::NotFound));
+    assert!(!to.exists());
+    Ok(())
+}

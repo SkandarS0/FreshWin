@@ -1,3 +1,5 @@
+use crate::Backup;
+
 /// What to do when the target of an operation already exists.
 ///
 /// The default is [`Fail`](Overwrite::Fail): a tool that deletes and replaces
@@ -12,4 +14,7 @@ pub enum Overwrite {
     Skip,
     /// Replace the existing target atomically.
     Replace,
+    /// Keep the old file as described by the [`Backup`], then replace it
+    /// atomically. A target that does not exist is simply created.
+    Backup(Backup),
 }

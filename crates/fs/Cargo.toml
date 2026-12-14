@@ -10,6 +10,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+fwin-path-name = { path = "../path-name", version = "0.0.0" }
 thiserror.workspace = true
 tempfile.workspace = true
 

@@ -17,6 +17,10 @@ pub enum Op {
     Write,
     /// Moving a finished file over an existing one.
     Replace,
+    /// Reading a file's content.
+    Read,
+    /// Copying content into a file.
+    Copy,
 }
 
 impl fmt::Display for Op {
@@ -27,6 +31,8 @@ impl fmt::Display for Op {
             Self::Create => "create",
             Self::Write => "write",
             Self::Replace => "replace",
+            Self::Read => "read",
+            Self::Copy => "copy",
         })
     }
 }
@@ -78,6 +84,15 @@ pub enum FsError {
         #[source]
         source: Box<FsError>,
     },
+    /// The operation was asked for something that cannot work, such as a
+    /// backup name Windows would reject.
+    #[error("invalid request for `{}`: {reason}", .path.display())]
+    Invalid {
+        /// The path the request was about.
+        path: PathBuf,
+        /// What is wrong.
+        reason: String,
+    },
 }
 
 impl FsError {
@@ -108,6 +123,7 @@ impl FsError {
             Self::AlreadyExists(_) => Some(io::ErrorKind::AlreadyExists),
             Self::Step { source, .. } => source.kind(),
             Self::NotAFile(_) | Self::NotADirectory(_) => None,
+            Self::Invalid { .. } => None,
         }
     }
 

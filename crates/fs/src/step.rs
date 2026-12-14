@@ -22,6 +22,16 @@ pub enum Step {
         /// planning is an error. `true`: replace it atomically.
         replace: bool,
     },
+    /// Copy one file's content. The parent of `to` must already exist.
+    CopyFile {
+        /// The source, which must be a file.
+        from: PathBuf,
+        /// The destination.
+        to: PathBuf,
+        /// `false`: `to` must not exist, checked atomically. `true`: replace
+        /// it atomically.
+        replace: bool,
+    },
 }
 
 impl fmt::Display for Step {
@@ -35,6 +45,10 @@ impl fmt::Display for Step {
             } => {
                 let verb = if *replace { "replace" } else { "create" };
                 write!(f, "{verb} `{}` ({} bytes)", path.display(), content.len())
+            }
+            Self::CopyFile { from, to, replace } => {
+                let verb = if *replace { "copy over" } else { "copy" };
+                write!(f, "{verb} `{}` to `{}`", from.display(), to.display())
             }
         }
     }

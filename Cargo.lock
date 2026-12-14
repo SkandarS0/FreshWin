@@ -166,6 +166,7 @@ dependencies = [
 name = "fwin-fs"
 version = "0.0.0"
 dependencies = [
+ "fwin-path-name",
  "tempfile",
  "thiserror",
 ]

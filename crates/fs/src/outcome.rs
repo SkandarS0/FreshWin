@@ -8,9 +8,7 @@ pub enum WriteOutcome {
     Created,
     /// The target existed and was replaced.
     Replaced {
-        /// Where the old content was kept. Always `None` until backups
-        /// exist; the field is here now so adding them is not a breaking
-        /// change.
+        /// Where the old content was kept, if a backup was made.
         backup: Option<PathBuf>,
     },
     /// The target existed and was left alone.

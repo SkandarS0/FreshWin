@@ -1,6 +1,6 @@
 use std::fs;
 
-use fwin_fs::{CreateFile, Fs, FsError, Overwrite, Step, WriteOutcome};
+use fwin_fs::{Backup, CreateFile, Fs, FsError, Overwrite, Step, WriteOutcome};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -209,5 +209,140 @@ fn a_file_that_appears_after_planning_is_not_overwritten() -> TestResult {
 
     assert!(matches!(error.root(), FsError::AlreadyExists(_)));
     assert_eq!(fs::read_to_string(&path)?, "someone else");
+    Ok(())
+}
+#[test]
+fn backup_plans_a_copy_aside_then_an_atomic_replace() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+    let bak = root.path().join("f.txt.bak");
+    fs::write(&path, "old")?;
+    let op = CreateFile::new(&path)
+        .content("new")
+        .overwrite(Overwrite::Backup(Backup::suffix(".bak")));
+
+    let plan = Fs::new().plan(&op)?;
+
+    assert_eq!(
+        plan.steps(),
+        &[
+            Step::CopyFile {
+                from: path.clone(),
+                to: bak.clone(),
+                replace: false,
+            },
+            Step::WriteFile {
+                path: path.clone(),
+                content: "new".into(),
+                replace: true,
+            },
+        ]
+    );
+    assert_eq!(
+        Fs::new().run(op)?,
+        WriteOutcome::Replaced {
+            backup: Some(bak.clone())
+        }
+    );
+    assert_eq!(fs::read_to_string(&path)?, "new");
+    assert_eq!(fs::read_to_string(&bak)?, "old");
+    assert_eq!(fs::read_dir(root.path())?.count(), 2, "no temp file left");
+    Ok(())
+}
+
+#[test]
+fn an_older_backup_is_replaced() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+    let bak = root.path().join("f.txt.bak");
+    fs::write(&path, "v2")?;
+    fs::write(&bak, "v1")?;
+
+    Fs::new().run(
+        CreateFile::new(&path)
+            .content("v3")
+            .overwrite(Overwrite::Backup(Backup::suffix(".bak"))),
+    )?;
+
+    assert_eq!(fs::read_to_string(&bak)?, "v2");
+    assert_eq!(fs::read_to_string(&path)?, "v3");
+    Ok(())
+}
+
+#[test]
+fn backup_of_a_missing_file_just_creates_it() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+
+    let outcome = Fs::new().run(
+        CreateFile::new(&path)
+            .content("new")
+            .overwrite(Overwrite::Backup(Backup::suffix(".bak"))),
+    )?;
+
+    assert_eq!(outcome, WriteOutcome::Created);
+    assert!(!root.path().join("f.txt.bak").exists());
+    Ok(())
+}
+
+#[test]
+fn a_directory_at_the_backup_path_is_an_error_and_nothing_changes() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+    fs::write(&path, "old")?;
+    fs::create_dir(root.path().join("f.txt.bak"))?;
+
+    let error = Fs::new()
+        .run(
+            CreateFile::new(&path)
+                .content("new")
+                .overwrite(Overwrite::Backup(Backup::suffix(".bak"))),
+        )
+        .err()
+        .ok_or("expected an error")?;
+
+    assert!(matches!(error, FsError::NotAFile(_)));
+    assert_eq!(fs::read_to_string(&path)?, "old");
+    Ok(())
+}
+
+#[test]
+fn an_invalid_backup_suffix_is_rejected_when_planning() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+    fs::write(&path, "old")?;
+
+    for suffix in ["", "/x"] {
+        let error = Fs::new()
+            .plan(&CreateFile::new(&path).overwrite(Overwrite::Backup(Backup::suffix(suffix))))
+            .err()
+            .ok_or("expected an error")?;
+        assert!(matches!(error, FsError::Invalid { .. }), "{suffix:?}");
+    }
+    assert_eq!(fs::read_to_string(&path)?, "old");
+    Ok(())
+}
+
+#[test]
+fn dry_run_reports_the_backup_and_changes_nothing() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("f.txt");
+    let bak = root.path().join("f.txt.bak");
+    fs::write(&path, "old")?;
+
+    let outcome = Fs::new().dry_run().run(
+        CreateFile::new(&path)
+            .content("new")
+            .overwrite(Overwrite::Backup(Backup::suffix(".bak"))),
+    )?;
+
+    assert_eq!(
+        outcome,
+        WriteOutcome::Replaced {
+            backup: Some(bak.clone())
+        }
+    );
+    assert!(!bak.exists());
+    assert_eq!(fs::read_to_string(&path)?, "old");
     Ok(())
 }

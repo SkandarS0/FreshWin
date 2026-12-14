@@ -14,6 +14,7 @@
 
 #![warn(missing_docs)]
 
+mod backup;
 mod content;
 mod create_file;
 mod error;
@@ -26,6 +27,7 @@ mod plan;
 mod report;
 mod step;
 
+pub use backup::Backup;
 pub use content::Content;
 pub use create_file::CreateFile;
 pub use error::{FsError, Op};

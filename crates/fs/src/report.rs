@@ -13,7 +13,7 @@ pub struct Report {
     pub files: u64,
     /// Directories ensured.
     pub dirs: u64,
-    /// Bytes of file content written.
+    /// Bytes of content written by write steps. Copies are not counted yet.
     pub bytes: u64,
 }
 
@@ -26,6 +26,7 @@ impl Report {
                 self.files += 1;
                 self.bytes += u64::try_from(content.len()).unwrap_or(u64::MAX);
             }
+            Step::CopyFile { .. } => self.files += 1,
         }
     }
 }

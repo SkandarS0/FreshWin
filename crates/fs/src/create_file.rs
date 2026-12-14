@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    Content, Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome,
+    Backup, Content, Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome,
     operation::sealed,
 };
 
@@ -70,6 +70,25 @@ impl CreateFile {
             replace,
         }
     }
+    /// Copy the old file aside, then replace it atomically. Whatever happens
+    /// between the two steps, the target holds the old or the new content.
+    fn backup_steps(&self, backup: &Backup) -> Result<Vec<Step>, FsError> {
+        let target = backup.target_for(&self.path)?;
+        let replace = match fs::symlink_metadata(&target) {
+            Ok(meta) if meta.is_dir() => return Err(FsError::not_a_file(&target)),
+            Ok(_) => true, // an older backup of the same name is replaced
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(FsError::io(Op::Stat, &target, error)),
+        };
+        Ok(vec![
+            Step::CopyFile {
+                from: self.path.clone(),
+                to: target,
+                replace,
+            },
+            self.write_step(true),
+        ])
+    }
 }
 
 impl sealed::Sealed for CreateFile {}
@@ -84,10 +103,11 @@ impl Operation for CreateFile {
         // earlier step of this plan will create.
         let steps = match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_dir() => return Err(FsError::not_a_file(path)),
-            Ok(_) => match self.overwrite {
+            Ok(_) => match &self.overwrite {
                 Overwrite::Fail => return Err(FsError::already_exists(path)),
                 Overwrite::Skip => Vec::new(),
                 Overwrite::Replace => vec![self.write_step(true)],
+                Overwrite::Backup(backup) => self.backup_steps(backup)?,
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let mut steps = Vec::new();
@@ -107,6 +127,10 @@ impl Operation for CreateFile {
     }
 
     fn finish(&self, plan: &Plan, _report: Report) -> WriteOutcome {
+        let backup = plan.steps().iter().find_map(|step| match step {
+            Step::CopyFile { from, to, .. } if *from == self.path => Some(to.clone()),
+            _ => None,
+        });
         let replaced = plan
             .steps()
             .iter()
@@ -115,7 +139,7 @@ impl Operation for CreateFile {
         if plan.is_empty() {
             WriteOutcome::Skipped
         } else if replaced {
-            WriteOutcome::Replaced { backup: None }
+            WriteOutcome::Replaced { backup }
         } else {
             WriteOutcome::Created
         }
