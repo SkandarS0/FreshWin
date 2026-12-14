@@ -1,6 +1,7 @@
-use std::fmt;
+mod step;
 
-use crate::Step;
+use std::fmt;
+pub use step::Step;
 
 /// An ordered list of [`Step`]s: what an operation will do, before it does it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

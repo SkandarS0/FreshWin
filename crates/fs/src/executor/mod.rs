@@ -1,4 +1,8 @@
-use crate::{FsError, Operation, Plan, Report, exec};
+mod disk;
+mod report;
+
+use crate::{FsError, Operation, Plan};
+pub use report::Report;
 
 /// Runs operations and plans. The one place that changes the disk.
 ///
@@ -49,7 +53,7 @@ impl Fs {
         };
         for (index, step) in plan.steps().iter().enumerate() {
             if !self.dry_run {
-                exec::run_step(step).map_err(|source| FsError::Step {
+                disk::run_step(step).map_err(|source| FsError::Step {
                     number: index + 1,
                     total: plan.len(),
                     step: step.to_string(),

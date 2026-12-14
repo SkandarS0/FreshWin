@@ -3,9 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::sealed;
 use crate::{
     Backup, Content, Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome,
-    operation::sealed,
 };
 
 /// Creates a file with some content, by default failing if it exists.

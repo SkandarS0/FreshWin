@@ -1,7 +1,9 @@
+mod create_file;
+
 use crate::{Fs, FsError, Plan, Report};
+pub use create_file::CreateFile;
 
 pub(crate) mod sealed {
-    /// Keeps `Operation` implementable only inside this crate.
     pub trait Sealed {}
 }
 
