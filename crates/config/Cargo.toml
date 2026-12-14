@@ -1,6 +1,8 @@
 [package]
 name = "fwin-config"
 description = "Versioned TOML config files with automatic migration to the latest version"
+keywords = ["config", "toml", "versioned", "migration"]
+categories = ["config"]
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
