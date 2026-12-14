@@ -1,6 +1,6 @@
-use std::{fmt, path::PathBuf};
-
 use crate::Content;
+use std::path::Path;
+use std::{fmt, path::PathBuf};
 
 /// One primitive change to the disk. Operations plan into lists of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,16 @@ pub enum Step {
         /// it atomically.
         replace: bool,
     },
+}
+
+impl Step {
+    /// The paths this step changes. Paths it only reads are not listed.
+    pub(crate) fn modified(&self) -> Vec<&Path> {
+        match self {
+            Self::CreateDir { path } | Self::WriteFile { path, .. } => vec![path.as_path()],
+            Self::CopyFile { to, .. } => vec![to.as_path()],
+        }
+    }
 }
 
 impl fmt::Display for Step {

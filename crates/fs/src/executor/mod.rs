@@ -1,8 +1,13 @@
 mod disk;
 mod report;
+mod scope;
+
+use std::path::Path;
+
+pub use report::Report;
 
 use crate::{FsError, Operation, Plan};
-pub use report::Report;
+use scope::Scope;
 
 /// Runs operations and plans. The one place that changes the disk.
 ///
@@ -10,19 +15,45 @@ pub use report::Report;
 #[derive(Debug, Clone, Default)]
 pub struct Fs {
     dry_run: bool,
+    scope: Option<Scope>,
 }
 
 impl Fs {
-    /// A real executor.
+    /// A real executor with no restriction.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// An executor that plans and reports but changes nothing.
+    /// An executor that refuses to change anything outside `root`.
+    ///
+    /// Reading is not restricted: only the paths a step *changes* must be
+    /// inside. The check follows symlinks and junctions, so a link inside
+    /// `root` that leads out of it does not help. `root` need not exist yet.
+    /// It is checked when planning and again before executing, not while
+    /// steps run, so a link swapped in between is not caught.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `root` cannot be resolved or is a drive root.
+    pub fn scoped(root: impl AsRef<Path>) -> Result<Self, FsError> {
+        Ok(Self {
+            dry_run: false,
+            scope: Some(Scope::new(root.as_ref())?),
+        })
+    }
+
+    /// An executor that plans and reports but changes nothing. Keeps its
+    /// scope.
     #[must_use]
     pub fn dry_run(mut self) -> Self {
         self.dry_run = true;
         self
+    }
+
+    /// [`dry_run`](Self::dry_run) if `enabled`, for wiring up a CLI flag.
+    #[must_use]
+    pub fn dry_run_if(self, enabled: bool) -> Self {
+        if enabled { self.dry_run() } else { self }
     }
 
     /// Whether this executor changes nothing.
@@ -30,13 +61,27 @@ impl Fs {
         self.dry_run
     }
 
+    /// The resolved folder this executor is limited to, if any.
+    pub fn scope(&self) -> Option<&Path> {
+        self.scope.as_ref().map(Scope::root)
+    }
+
+    fn check_scope(&self, plan: &Plan) -> Result<(), FsError> {
+        match &self.scope {
+            Some(scope) => scope.check(plan),
+            None => Ok(()),
+        }
+    }
+
     /// Plans an operation without running it.
     ///
     /// # Errors
     ///
-    /// Returns the operation's planning error.
+    /// Returns the operation's planning error, or [`FsError::OutsideScope`].
     pub fn plan<O: Operation>(&self, op: &O) -> Result<Plan, FsError> {
-        op.plan(self)
+        let plan = op.plan(self)?;
+        self.check_scope(&plan)?;
+        Ok(plan)
     }
 
     /// Runs a plan, stopping at the first failing step. There is no rollback:
@@ -44,9 +89,12 @@ impl Fs {
     ///
     /// # Errors
     ///
-    /// Returns [`FsError::Step`] wrapping the failure of the first step that
-    /// could not be done.
+    /// Returns [`FsError::OutsideScope`] before running anything if a step
+    /// changes a path outside the scope, or [`FsError::Step`] wrapping the
+    /// failure of the first step that could not be done.
     pub fn execute(&self, plan: &Plan) -> Result<Report, FsError> {
+        self.check_scope(plan)?;
+
         let mut report = Report {
             dry_run: self.dry_run,
             ..Report::default()
@@ -70,8 +118,8 @@ impl Fs {
     ///
     /// # Errors
     ///
-    /// Returns the planning error, or the failure of the first step that
-    /// could not be done.
+    /// Returns the planning error, [`FsError::OutsideScope`], or the failure
+    /// of the first step that could not be done.
     pub fn run<O: Operation>(&self, op: O) -> Result<O::Output, FsError> {
         let plan = self.plan(&op)?;
         let report = self.execute(&plan)?;

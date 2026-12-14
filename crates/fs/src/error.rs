@@ -93,6 +93,15 @@ pub enum FsError {
         /// What is wrong.
         reason: String,
     },
+    /// A step would change a path outside the folder the executor is limited to.
+    #[error("`{}` is outside `{}`, which this executor is limited to", .path.display(), .scope.display()
+    )]
+    OutsideScope {
+        /// The path the step would change, as given.
+        path: PathBuf,
+        /// The folder the executor is limited to, resolved.
+        scope: PathBuf,
+    },
 }
 
 impl FsError {
@@ -124,6 +133,7 @@ impl FsError {
             Self::Step { source, .. } => source.kind(),
             Self::NotAFile(_) | Self::NotADirectory(_) => None,
             Self::Invalid { .. } => None,
+            Self::OutsideScope { .. } => None,
         }
     }
 
