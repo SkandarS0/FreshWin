@@ -15,18 +15,24 @@
 #![warn(missing_docs)]
 
 mod content;
+mod create_file;
 mod error;
 mod exec;
 mod executor;
 mod operation;
+mod outcome;
+mod overwrite;
 mod plan;
 mod report;
 mod step;
 
 pub use content::Content;
+pub use create_file::CreateFile;
 pub use error::{FsError, Op};
 pub use executor::Fs;
 pub use operation::Operation;
+pub use outcome::WriteOutcome;
+pub use overwrite::Overwrite;
 pub use plan::Plan;
 pub use report::Report;
 pub use step::Step;
