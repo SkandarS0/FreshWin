@@ -1,11 +1,10 @@
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 
-use super::sealed;
-use crate::{
-    Backup, Content, Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome,
+use crate::{Content, Fs, FsError, Operation, Overwrite, Plan, Report, Step, WriteOutcome};
+
+use super::{
+    sealed,
+    target::{plan_target, write_outcome},
 };
 
 /// Creates a file with some content, by default failing if it exists.
@@ -62,33 +61,6 @@ impl CreateFile {
         self.parents = create;
         self
     }
-
-    fn write_step(&self, replace: bool) -> Step {
-        Step::WriteFile {
-            path: self.path.clone(),
-            content: self.content.clone(),
-            replace,
-        }
-    }
-    /// Copy the old file aside, then replace it atomically. Whatever happens
-    /// between the two steps, the target holds the old or the new content.
-    fn backup_steps(&self, backup: &Backup) -> Result<Vec<Step>, FsError> {
-        let target = backup.target_for(&self.path)?;
-        let replace = match fs::symlink_metadata(&target) {
-            Ok(meta) if meta.is_dir() => return Err(FsError::not_a_file(&target)),
-            Ok(_) => true, // an older backup of the same name is replaced
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(FsError::io(Op::Stat, &target, error)),
-        };
-        Ok(vec![
-            Step::CopyFile {
-                from: self.path.clone(),
-                to: target,
-                replace,
-            },
-            self.write_step(true),
-        ])
-    }
 }
 
 impl sealed::Sealed for CreateFile {}
@@ -97,76 +69,17 @@ impl Operation for CreateFile {
     type Output = WriteOutcome;
 
     fn plan(&self, _fs: &Fs) -> Result<Plan, FsError> {
-        let path = self.path.as_path();
-
-        // Only the target and its ancestors are inspected, never anything an
-        // earlier step of this plan will create.
-        let steps = match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_dir() => return Err(FsError::not_a_file(path)),
-            Ok(_) => match &self.overwrite {
-                Overwrite::Fail => return Err(FsError::already_exists(path)),
-                Overwrite::Skip => Vec::new(),
-                Overwrite::Replace => vec![self.write_step(true)],
-                Overwrite::Backup(backup) => self.backup_steps(backup)?,
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let mut steps = Vec::new();
-                if self.parents {
-                    steps.extend(
-                        missing_parents(path)?
-                            .into_iter()
-                            .map(|path| Step::CreateDir { path }),
-                    );
-                }
-                steps.push(self.write_step(false));
-                steps
+        plan_target(&self.path, &self.overwrite, self.parents, |replace| {
+            Step::WriteFile {
+                path: self.path.clone(),
+                content: self.content.clone(),
+                replace,
             }
-            Err(error) => return Err(FsError::io(Op::Stat, path, error)),
-        };
-        Ok(Plan::from(steps))
+        })
+        .map(Plan::from)
     }
 
     fn finish(&self, plan: &Plan, _report: Report) -> WriteOutcome {
-        let backup = plan.steps().iter().find_map(|step| match step {
-            Step::CopyFile { from, to, .. } if *from == self.path => Some(to.clone()),
-            _ => None,
-        });
-        let replaced = plan
-            .steps()
-            .iter()
-            .any(|step| matches!(step, Step::WriteFile { replace: true, .. }));
-
-        if plan.is_empty() {
-            WriteOutcome::Skipped
-        } else if replaced {
-            WriteOutcome::Replaced { backup }
-        } else {
-            WriteOutcome::Created
-        }
+        write_outcome(plan, &self.path)
     }
-}
-
-/// The ancestors of `path` that do not exist yet, outermost first.
-///
-/// # Errors
-///
-/// Fails if the nearest existing ancestor is a file, because nothing can be
-/// created below it.
-fn missing_parents(path: &Path) -> Result<Vec<PathBuf>, FsError> {
-    let mut missing = Vec::new();
-    for ancestor in path.ancestors().skip(1) {
-        if ancestor.as_os_str().is_empty() {
-            break;
-        }
-        match fs::metadata(ancestor) {
-            Ok(meta) if meta.is_dir() => break,
-            Ok(_) => return Err(FsError::not_a_directory(ancestor)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                missing.push(ancestor.to_path_buf());
-            }
-            Err(error) => return Err(FsError::io(Op::Stat, ancestor, error)),
-        }
-    }
-    missing.reverse();
-    Ok(missing)
 }

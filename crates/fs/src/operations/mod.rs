@@ -1,6 +1,9 @@
+mod copy;
 mod create_file;
+mod target;
 
 use crate::{Fs, FsError, Plan, Report};
+pub use copy::Copy;
 pub use create_file::CreateFile;
 
 pub(crate) mod sealed {
