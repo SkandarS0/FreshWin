@@ -120,6 +120,9 @@ pub(super) fn write_outcome(plan: &Plan, target: &Path) -> WriteOutcome {
         } => path == target,
         Step::CopyFile {
             to, replace: true, ..
+        }
+        | Step::Rename {
+            to, replace: true, ..
         } => to == target,
         _ => false,
     });
@@ -131,4 +134,27 @@ pub(super) fn write_outcome(plan: &Plan, target: &Path) -> WriteOutcome {
     } else {
         WriteOutcome::Created
     }
+}
+
+/// Refuses to replace the source with itself, or to let a backup land on it.
+/// Does nothing when the target does not exist.
+pub(super) fn guard_source(from: &Path, to: &Path, overwrite: &Overwrite) -> Result<(), FsError> {
+    if fs::symlink_metadata(to).is_err() {
+        return Ok(());
+    }
+    let invalid = |reason: &str| FsError::Invalid {
+        path: to.to_path_buf(),
+        reason: reason.to_owned(),
+    };
+
+    if same_file(from, to)? {
+        return Err(invalid("the source and the target are the same file"));
+    }
+    if let Overwrite::Backup(backup) = overwrite {
+        let backup_path = backup.target_for(to)?;
+        if same_file(from, &backup_path)? {
+            return Err(invalid("the backup would overwrite the source file"));
+        }
+    }
+    Ok(())
 }

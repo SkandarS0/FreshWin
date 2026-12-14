@@ -44,23 +44,33 @@ pub enum Step {
         /// The directory.
         path: PathBuf,
     },
+    /// Move a file, directory or link. The parent of `to` must already
+    /// exist. Across volumes, a file is copied, checked and then removed
+    /// from the source; anything else fails there.
+    Rename {
+        /// The source.
+        from: PathBuf,
+        /// The destination.
+        to: PathBuf,
+        /// `false`: `to` must not exist (checked just before the move, not
+        /// atomically). `true`: replace an existing file.
+        replace: bool,
+    },
 }
 
 impl Step {
-    /// The paths this step writes to. Paths it only reads are not listed.
     pub(crate) fn modified(&self) -> Vec<&Path> {
         match self {
             Self::CreateDir { path } | Self::WriteFile { path, .. } => vec![path.as_path()],
-            Self::CopyFile { to, .. } => vec![to.as_path()],
+            Self::CopyFile { to, .. } | Self::Rename { to, .. } => vec![to.as_path()],
             Self::RemoveFile { .. } | Self::RemoveTree { .. } => Vec::new(),
         }
     }
 
-    /// The path this step removes. The scope check does not follow a link in
-    /// the last component of such a path.
     pub(crate) fn removes(&self) -> Option<&Path> {
         match self {
             Self::RemoveFile { path } | Self::RemoveTree { path } => Some(path.as_path()),
+            Self::Rename { from, .. } => Some(from.as_path()),
             _ => None,
         }
     }
@@ -84,6 +94,10 @@ impl fmt::Display for Step {
             }
             Self::RemoveFile { path } => write!(f, "remove `{}`", path.display()),
             Self::RemoveTree { path } => write!(f, "remove tree `{}`", path.display()),
+            Self::Rename { from, to, replace } => {
+                let verb = if *replace { "move over" } else { "move" };
+                write!(f, "{verb} `{}` to `{}`", from.display(), to.display())
+            }
         }
     }
 }

@@ -3,12 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome};
-
 use super::{
     sealed,
-    target::{plan_target, same_file, write_outcome},
+    target::{plan_target, write_outcome},
 };
+use crate::operations::target::guard_source;
+use crate::{Fs, FsError, Op, Operation, Overwrite, Plan, Report, Step, WriteOutcome};
 
 /// Copies one file, by default failing if the target exists.
 ///
@@ -65,29 +65,6 @@ impl Copy {
         }
     }
 
-    /// Replacing a file with itself would destroy it, and so would a backup
-    /// that lands on the source.
-    fn check_not_destroying_source(&self) -> Result<(), FsError> {
-        if fs::symlink_metadata(&self.to).is_err() {
-            return Ok(()); // no target yet, so nothing to clash with
-        }
-        let invalid = |reason: &str| FsError::Invalid {
-            path: self.to.clone(),
-            reason: reason.to_owned(),
-        };
-
-        if same_file(&self.from, &self.to)? {
-            return Err(invalid("the source and the target are the same file"));
-        }
-        if let Overwrite::Backup(backup) = &self.overwrite {
-            let backup_path = backup.target_for(&self.to)?;
-            if same_file(&self.from, &backup_path)? {
-                return Err(invalid("the backup would overwrite the source file"));
-            }
-        }
-        Ok(())
-    }
-
     fn copy_step(&self, replace: bool) -> Step {
         Step::CopyFile {
             from: self.from.clone(),
@@ -104,7 +81,7 @@ impl Operation for Copy {
 
     fn plan(&self, _fs: &Fs) -> Result<Plan, FsError> {
         self.check_source()?;
-        self.check_not_destroying_source()?;
+        guard_source(&self.from, &self.to, &self.overwrite)?;
         plan_target(&self.to, &self.overwrite, self.parents, |replace| {
             self.copy_step(replace)
         })

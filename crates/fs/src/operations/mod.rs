@@ -1,11 +1,13 @@
 mod copy;
 mod create_file;
+mod move_op;
 mod remove;
 mod target;
 
 use crate::{Fs, FsError, Plan, Report};
 pub use copy::Copy;
 pub use create_file::CreateFile;
+pub use move_op::Move;
 pub use remove::Remove;
 
 pub(crate) mod sealed {

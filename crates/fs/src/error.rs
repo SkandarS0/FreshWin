@@ -23,6 +23,8 @@ pub enum Op {
     Copy,
     /// Removing a file or directory.
     Remove,
+    /// Moving a file or directory.
+    Move,
 }
 
 impl fmt::Display for Op {
@@ -36,6 +38,7 @@ impl fmt::Display for Op {
             Self::Read => "read",
             Self::Copy => "copy",
             Self::Remove => "remove",
+            Self::Move => "move",
         })
     }
 }
@@ -105,6 +108,19 @@ pub enum FsError {
         /// The folder the executor is limited to, resolved.
         scope: PathBuf,
     },
+    /// An I/O call that involves two paths failed.
+    #[error("failed to {op} `{}` to `{}`", .from.display(), .to.display())]
+    Transfer {
+        /// What was being done.
+        op: Op,
+        /// The source path.
+        from: PathBuf,
+        /// The destination path.
+        to: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: io::Error,
+    },
 }
 
 impl FsError {
@@ -137,6 +153,7 @@ impl FsError {
             Self::NotAFile(_) | Self::NotADirectory(_) => None,
             Self::Invalid { .. } => None,
             Self::OutsideScope { .. } => None,
+            Self::Transfer { source, .. } => Some(source.kind()),
         }
     }
 

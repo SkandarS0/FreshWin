@@ -33,6 +33,7 @@ impl Report {
             }
             Step::CopyFile { .. } => self.files += 1,
             Step::RemoveFile { .. } | Step::RemoveTree { .. } => {}
+            Step::Rename { .. } => {}
         }
     }
     pub(crate) fn add_removed(&mut self, files: u64, dirs: u64) {

@@ -36,6 +36,7 @@ pub(crate) fn run_step(step: &Step) -> Result<Removed, FsError> {
         Step::CopyFile { from, to, replace } => copy_file(from, to, *replace)?,
         Step::RemoveFile { path } => return remove_file_step(path),
         Step::RemoveTree { path } => return remove_tree_step(path),
+        Step::Rename { from, to, replace } => rename(from, to, *replace)?,
     }
     Ok(Removed::default())
 }
@@ -231,4 +232,114 @@ fn remove_tree(path: &Path) -> Result<Removed, FsError> {
     remove_dir_entry(path).map_err(|e| FsError::io(Op::Remove, path, e))?;
     removed.dirs += 1;
     Ok(removed)
+}
+
+fn crosses_devices(error: &io::Error) -> bool {
+    // ERROR_NOT_SAME_DEVICE is 17; the raw code is a fallback in case the
+    // kind mapping misses it.
+    error.kind() == io::ErrorKind::CrossesDevices || error.raw_os_error() == Some(17)
+}
+
+fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), FsError> {
+    // `fs::rename` replaces an existing file silently, so look first.
+    match fs::symlink_metadata(to) {
+        Ok(meta) => {
+            if !replace {
+                return Err(FsError::already_exists(to));
+            }
+            if meta.is_dir() {
+                return Err(FsError::not_a_file(to));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(FsError::io(Op::Stat, to, error)),
+    }
+
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if crosses_devices(&error) => move_across_volumes(from, to, replace),
+        Err(source) => Err(FsError::Transfer {
+            op: Op::Move,
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Copy, compare sizes, then remove the source. The source is only removed
+/// after the copy is complete and has the right size.
+fn move_across_volumes(from: &Path, to: &Path, replace: bool) -> Result<(), FsError> {
+    let meta = fs::symlink_metadata(from).map_err(|e| FsError::io(Op::Stat, from, e))?;
+    if !meta.is_file() {
+        return Err(FsError::Invalid {
+            path: from.to_path_buf(),
+            reason: "only files can be moved to another volume for now".into(),
+        });
+    }
+
+    copy_file(from, to, replace)?;
+
+    let copied = fs::metadata(to)
+        .map_err(|e| FsError::io(Op::Stat, to, e))?
+        .len();
+    if copied != meta.len() {
+        if !replace {
+            let _ = fs::remove_file(to); // this call created it
+        }
+        return Err(FsError::Invalid {
+            path: to.to_path_buf(),
+            reason: "the copy has a different size than the source; the source was kept".into(),
+        });
+    }
+
+    remove_file_entry(from).map_err(|e| FsError::io(Op::Remove, from, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn cross_volume_fallback_copies_then_removes_the_source() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let (from, to) = (root.path().join("a"), root.path().join("b"));
+        fs::write(&from, "data")?;
+
+        move_across_volumes(&from, &to, false)?;
+
+        assert_eq!(fs::read_to_string(&to)?, "data");
+        assert!(!from.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn cross_volume_fallback_keeps_the_source_when_the_copy_fails() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let (from, to) = (root.path().join("a"), root.path().join("b"));
+        fs::write(&from, "new")?;
+        fs::write(&to, "existing")?;
+
+        let result = move_across_volumes(&from, &to, false);
+
+        assert!(matches!(result, Err(FsError::AlreadyExists(_))));
+        assert_eq!(fs::read_to_string(&from)?, "new");
+        assert_eq!(fs::read_to_string(&to)?, "existing");
+        Ok(())
+    }
+
+    #[test]
+    fn cross_volume_fallback_refuses_directories() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let from = root.path().join("d");
+        fs::create_dir(&from)?;
+
+        let result = move_across_volumes(&from, &root.path().join("e"), false);
+
+        assert!(matches!(result, Err(FsError::Invalid { .. })));
+        assert!(from.is_dir());
+        Ok(())
+    }
 }

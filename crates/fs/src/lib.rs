@@ -27,7 +27,7 @@ pub use backup::Backup;
 pub use content::Content;
 pub use error::{FsError, Op};
 pub use executor::{Fs, Report};
-pub use operations::{Copy, CreateFile, Operation, Remove};
+pub use operations::{Copy, CreateFile, Move, Operation, Remove};
 pub use outcome::{RemoveOutcome, WriteOutcome};
 pub use overwrite::Overwrite;
 pub use plan::{Plan, Step};
