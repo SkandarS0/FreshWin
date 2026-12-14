@@ -1,0 +1,17 @@
+[package]
+name = "fwin-fs"
+description = "Filesystem operations as plans: scoped, dry-runnable, atomic where it matters"
+keywords = ["filesystem", "copy", "backup", "atomic", "windows"]
+categories = ["filesystem"]
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

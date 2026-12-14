@@ -163,6 +163,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwin-fs"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "fwin-path-name"
 version = "0.0.0"
 
