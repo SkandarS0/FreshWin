@@ -1,11 +1,4 @@
-//! One rule for "is this a safe single path component on Windows?", shared by
-//! the `#[derive(Layout)]` macro (checked at compile time) and the CLI
-//! (checked on user input).
-//!
-//! This crate has no dependencies, so any crate in the workspace, including
-//! the proc-macro crate, can use it without creating a dependency cycle.
-
-#![warn(missing_docs)]
+//! Validation of a single Windows path component (a file or folder name).
 
 use std::fmt;
 
@@ -77,7 +70,7 @@ impl std::error::Error for NameError {}
 /// # Examples
 ///
 /// ```
-/// use fwin_path_name::{NameError, validate_component};
+/// use fwin_fs::{NameError, validate_component};
 ///
 /// assert_eq!(validate_component("Cargo.toml"), Ok(()));
 /// assert_eq!(validate_component("a/b"), Err(NameError::InvalidChar('/')));

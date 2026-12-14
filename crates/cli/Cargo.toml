@@ -12,7 +12,7 @@ rust-version.workspace = true
 [dependencies]
 fwin-project-layout = { path = "../project-layout", version = "0.0.0" }
 fwin-config = { path = "../config", version = "0.0.0" }
-fwin-path-name = { path = "../path-name", version = "0.0.0" }
+fwin-fs = { path = "../fs", version = "0.0.0" }
 clap = { version = "4.6", features = ["derive", "wrap_help"] }
 anyhow = { version = "1.0" }
 thiserror.workspace = true
