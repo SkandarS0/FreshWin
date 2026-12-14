@@ -1,9 +1,11 @@
 [package]
 name = "fwin-config"
+description = "Versioned TOML config files with automatic migration to the latest version"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
