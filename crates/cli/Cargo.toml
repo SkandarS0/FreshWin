@@ -28,7 +28,7 @@ path = "src/main.rs"
 targets = ["x86_64-pc-windows-msvc"]
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/{ version }/fwin-{ target }.zip"
+pkg-url = "{ repo }/releases/download/v{ version }/fwin-{ target }.zip"
 pkg-fmt = "zip"
 bin-dir = "{ bin }{ binary-ext }"
 
