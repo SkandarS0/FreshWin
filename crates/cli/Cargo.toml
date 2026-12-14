@@ -25,7 +25,7 @@ name = "fwin"
 path = "src/main.rs"
 
 [package.metadata.docs.rs]
-targets.workspace = true
+targets = ["x86_64-pc-windows-msvc"]
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/{ version }/fwin-{ target }.zip"

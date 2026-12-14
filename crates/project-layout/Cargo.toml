@@ -9,9 +9,6 @@ repository.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[package.metadata.docs.rs]
-targets.workspace = true
-
 [dependencies]
 fwin-project-layout-derive = { path = "../project-layout-derive", version = "0.0.0" }
 thiserror.workspace = true
