@@ -15,6 +15,11 @@ pub struct Report {
     pub dirs: u64,
     /// Bytes of content written by write steps. Copies are not counted yet.
     pub bytes: u64,
+    /// Files and links removed. Counted only when the plan really ran: a dry
+    /// run does not know how big a removed tree is, so it reports 0.
+    pub removed_files: u64,
+    /// Directories removed. Same rule as `removed_files`.
+    pub removed_dirs: u64,
 }
 
 impl Report {
@@ -27,6 +32,11 @@ impl Report {
                 self.bytes += u64::try_from(content.len()).unwrap_or(u64::MAX);
             }
             Step::CopyFile { .. } => self.files += 1,
+            Step::RemoveFile { .. } | Step::RemoveTree { .. } => {}
         }
+    }
+    pub(crate) fn add_removed(&mut self, files: u64, dirs: u64) {
+        self.removed_files += files;
+        self.removed_dirs += dirs;
     }
 }

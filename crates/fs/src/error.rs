@@ -21,6 +21,8 @@ pub enum Op {
     Read,
     /// Copying content into a file.
     Copy,
+    /// Removing a file or directory.
+    Remove,
 }
 
 impl fmt::Display for Op {
@@ -33,6 +35,7 @@ impl fmt::Display for Op {
             Self::Replace => "replace",
             Self::Read => "read",
             Self::Copy => "copy",
+            Self::Remove => "remove",
         })
     }
 }

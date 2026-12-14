@@ -32,14 +32,36 @@ pub enum Step {
         /// it atomically.
         replace: bool,
     },
+    /// Remove a file, or a symlink or junction itself (never what it points
+    /// to). A path that is already gone counts as done.
+    RemoveFile {
+        /// The file or link.
+        path: PathBuf,
+    },
+    /// Remove a directory and everything below it. Links inside it are
+    /// removed, never followed. A path that is already gone counts as done.
+    RemoveTree {
+        /// The directory.
+        path: PathBuf,
+    },
 }
 
 impl Step {
-    /// The paths this step changes. Paths it only reads are not listed.
+    /// The paths this step writes to. Paths it only reads are not listed.
     pub(crate) fn modified(&self) -> Vec<&Path> {
         match self {
             Self::CreateDir { path } | Self::WriteFile { path, .. } => vec![path.as_path()],
             Self::CopyFile { to, .. } => vec![to.as_path()],
+            Self::RemoveFile { .. } | Self::RemoveTree { .. } => Vec::new(),
+        }
+    }
+
+    /// The path this step removes. The scope check does not follow a link in
+    /// the last component of such a path.
+    pub(crate) fn removes(&self) -> Option<&Path> {
+        match self {
+            Self::RemoveFile { path } | Self::RemoveTree { path } => Some(path.as_path()),
+            _ => None,
         }
     }
 }
@@ -60,6 +82,8 @@ impl fmt::Display for Step {
                 let verb = if *replace { "copy over" } else { "copy" };
                 write!(f, "{verb} `{}` to `{}`", from.display(), to.display())
             }
+            Self::RemoveFile { path } => write!(f, "remove `{}`", path.display()),
+            Self::RemoveTree { path } => write!(f, "remove tree `{}`", path.display()),
         }
     }
 }

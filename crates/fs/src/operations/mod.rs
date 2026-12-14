@@ -1,10 +1,12 @@
 mod copy;
 mod create_file;
+mod remove;
 mod target;
 
 use crate::{Fs, FsError, Plan, Report};
 pub use copy::Copy;
 pub use create_file::CreateFile;
+pub use remove::Remove;
 
 pub(crate) mod sealed {
     pub trait Sealed {}

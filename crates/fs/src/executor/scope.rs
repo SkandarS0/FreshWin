@@ -31,16 +31,32 @@ impl Scope {
     /// Checks every path the plan changes before anything runs.
     pub(super) fn check(&self, plan: &Plan) -> Result<(), FsError> {
         for step in plan.steps() {
+            if let Some(path) = step.removes() {
+                let entry = resolve_entry(path)?;
+                if entry == self.root {
+                    return Err(FsError::Invalid {
+                        path: path.to_path_buf(),
+                        reason: "the folder this executor is limited to cannot be removed".into(),
+                    });
+                }
+                if !entry.starts_with(&self.root) {
+                    return Err(self.outside(path));
+                }
+            }
             for path in step.modified() {
                 if !resolve(path)?.starts_with(&self.root) {
-                    return Err(FsError::OutsideScope {
-                        path: path.to_path_buf(),
-                        scope: self.root.clone(),
-                    });
+                    return Err(self.outside(path));
                 }
             }
         }
         Ok(())
+    }
+
+    fn outside(&self, path: &Path) -> FsError {
+        FsError::OutsideScope {
+            path: path.to_path_buf(),
+            scope: self.root.clone(),
+        }
     }
 }
 
@@ -77,5 +93,19 @@ fn resolve(path: &Path) -> Result<PathBuf, FsError> {
             }
             Err(error) => return Err(FsError::io(Op::Stat, current, error)),
         }
+    }
+}
+
+/// Like [`resolve`], but a link in the last component is not followed: only
+/// the parent is resolved. Removing a link removes the link, so where it
+/// points does not matter.
+fn resolve_entry(path: &Path) -> Result<PathBuf, FsError> {
+    let absolute = std::path::absolute(path).map_err(|e| FsError::io(Op::Stat, path, e))?;
+    match (absolute.file_name(), absolute.parent()) {
+        (Some(name), Some(parent)) => Ok(resolve(parent)?.join(name)),
+        _ => Err(FsError::Invalid {
+            path: path.to_path_buf(),
+            reason: "this path has no name of its own to remove".into(),
+        }),
     }
 }

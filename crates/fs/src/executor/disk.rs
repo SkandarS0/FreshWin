@@ -10,9 +10,16 @@ use tempfile::NamedTempFile;
 
 use crate::{FsError, Op, Step};
 
-pub(crate) fn run_step(step: &Step) -> Result<(), FsError> {
+/// What a step removed, for the report.
+#[derive(Debug, Default)]
+pub(crate) struct Removed {
+    pub(crate) files: u64,
+    pub(crate) dirs: u64,
+}
+
+pub(crate) fn run_step(step: &Step) -> Result<Removed, FsError> {
     match step {
-        Step::CreateDir { path } => create_dir(path),
+        Step::CreateDir { path } => create_dir(path)?,
         Step::WriteFile {
             path,
             content,
@@ -21,13 +28,16 @@ pub(crate) fn run_step(step: &Step) -> Result<(), FsError> {
             let bytes = content.as_bytes();
             let fill = |file: &mut File| file.write_all(bytes);
             if *replace {
-                replace_with(path, Op::Write, fill)
+                replace_with(path, Op::Write, fill)?;
             } else {
-                create_new_with(path, Op::Write, fill)
+                create_new_with(path, Op::Write, fill)?;
             }
         }
-        Step::CopyFile { from, to, replace } => copy_file(from, to, *replace),
+        Step::CopyFile { from, to, replace } => copy_file(from, to, *replace)?,
+        Step::RemoveFile { path } => return remove_file_step(path),
+        Step::RemoveTree { path } => return remove_tree_step(path),
     }
+    Ok(Removed::default())
 }
 
 fn create_dir(path: &Path) -> Result<(), FsError> {
@@ -113,4 +123,112 @@ fn replace_with(
     tmp.persist(path)
         .map_err(|e| FsError::io(Op::Replace, path, e.error))?;
     Ok(())
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// Windows refuses to delete read-only files. Clears the attribute and says
+/// whether it did, so the caller can retry. Links and directories are left
+/// alone.
+#[allow(clippy::permissions_set_readonly_false)] // this crate only runs on Windows
+fn clear_readonly(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || meta.is_dir() || !meta.permissions().readonly() {
+        return false;
+    }
+    let mut permissions = meta.permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions).is_ok()
+}
+
+/// Removes a file, or a link itself. A directory symlink or junction is
+/// removed with `remove_dir`, which never touches what it points to.
+fn remove_file_entry(path: &Path) -> io::Result<()> {
+    let error = match fs::remove_file(path) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    if is_link(path) && fs::remove_dir(path).is_ok() {
+        return Ok(());
+    }
+    if clear_readonly(path) {
+        return fs::remove_file(path);
+    }
+    Err(error)
+}
+
+fn remove_dir_entry(path: &Path) -> io::Result<()> {
+    match fs::remove_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // A read-only attribute on the directory itself, if that is it.
+            let mut permissions = fs::metadata(path)?.permissions();
+            if !permissions.readonly() {
+                return Err(error);
+            }
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+            fs::remove_dir(path)
+        }
+        other => other,
+    }
+}
+
+fn remove_file_step(path: &Path) -> Result<Removed, FsError> {
+    match remove_file_entry(path) {
+        Ok(()) => Ok(Removed { files: 1, dirs: 0 }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Removed::default()),
+        Err(error) => Err(if path.is_dir() && !is_link(path) {
+            FsError::not_a_file(path)
+        } else {
+            FsError::io(Op::Remove, path, error)
+        }),
+    }
+}
+
+fn remove_tree_step(path: &Path) -> Result<Removed, FsError> {
+    // The plan said "directory", but the path may have become a link since.
+    // `read_dir` would follow it, so remove only the link.
+    if is_link(path) {
+        return remove_file_step(path);
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_dir() => return Err(FsError::not_a_directory(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Removed::default()),
+        Err(error) => return Err(FsError::io(Op::Stat, path, error)),
+        Ok(_) => {}
+    }
+    remove_tree(path)
+}
+
+/// Depth-first removal that never follows links: `DirEntry::file_type` does
+/// not resolve them, so a link is reported as a link and removed as one.
+fn remove_tree(path: &Path) -> Result<Removed, FsError> {
+    let mut removed = Removed::default();
+    let entries = fs::read_dir(path).map_err(|e| FsError::io(Op::Read, path, e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| FsError::io(Op::Read, path, e))?;
+        let child = entry.path();
+        let kind = entry
+            .file_type()
+            .map_err(|e| FsError::io(Op::Stat, &child, e))?;
+
+        if kind.is_dir() {
+            let inner = remove_tree(&child)?;
+            removed.files += inner.files;
+            removed.dirs += inner.dirs;
+        } else {
+            remove_file_entry(&child).map_err(|e| FsError::io(Op::Remove, &child, e))?;
+            removed.files += 1;
+        }
+    }
+
+    remove_dir_entry(path).map_err(|e| FsError::io(Op::Remove, path, e))?;
+    removed.dirs += 1;
+    Ok(removed)
 }

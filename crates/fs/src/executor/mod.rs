@@ -101,13 +101,14 @@ impl Fs {
         };
         for (index, step) in plan.steps().iter().enumerate() {
             if !self.dry_run {
-                disk::run_step(step).map_err(|source| FsError::Step {
+                let removed = disk::run_step(step).map_err(|source| FsError::Step {
                     number: index + 1,
                     total: plan.len(),
                     step: step.to_string(),
                     done: report.steps_done,
                     source: Box::new(source),
                 })?;
+                report.add_removed(removed.files, removed.dirs);
             }
             report.record(step);
         }
