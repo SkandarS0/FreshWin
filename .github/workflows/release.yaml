@@ -12,8 +12,14 @@ env:
   BIN_CRATE_NAME: fwin-cli
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yaml
+    with:
+      cache: false
+
   build:
     name: Build
+    needs: test
     timeout-minutes: 30
     strategy:
       matrix:

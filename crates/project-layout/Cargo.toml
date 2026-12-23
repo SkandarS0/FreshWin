@@ -8,9 +8,10 @@ edition.workspace = true
 repository.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
-fwin-project-layout-derive = { path = "../project-layout-derive", version = "0.0.0" }
+fwin-project-layout-derive = { path = "../project-layout-derive" }
 thiserror.workspace = true
 
 [lints]
