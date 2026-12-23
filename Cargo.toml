@@ -8,13 +8,14 @@ edition = "2024"
 repository = "https://github.com/SkandarS0/FreshWin"
 license = "MIT OR Apache-2.0"
 rust-version = "1.90.0"
+publish = false
 
 [workspace.dependencies]
 thiserror = { version = "2.0" }
 tempfile = { version = "3.27" }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -22,6 +23,7 @@ unwrap_used = "warn"
 expect_used = "warn"
 redundant_clone = "warn"
 needless_collect = "warn"
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 lto = "fat"
