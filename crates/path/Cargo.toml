@@ -1,0 +1,18 @@
+[package]
+name = "fwin-path"
+description = "Windows path handling for fwin: component validation and normalized absolute paths"
+keywords = ["windows", "path", "filename", "validation", "normalize"]
+categories = ["filesystem"]
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dunce = "1.0"
+thiserror.workspace = true
+
+[lints]
+workspace = true
