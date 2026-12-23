@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use fwin_path_name::validate_component;
+use fwin_path::validate_component;
 use proc_macro2::Span;
 use syn::{
     Attribute, Data, DeriveInput, Error, Expr, Field, Fields, Ident, LitStr, Path, Result, Type,

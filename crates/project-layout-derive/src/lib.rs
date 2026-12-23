@@ -60,7 +60,7 @@ use syn::{DeriveInput, parse_macro_input};
 /// # Names
 ///
 /// A name, explicit or derived, must be a single path component that Windows
-/// can create, as checked by `fwin_path_name::validate_component`: not empty,
+/// can create, as checked by `fwin_path::validate_component`: not empty,
 /// not `.` or `..`, at most 255 UTF-16 code units, none of `< > : " / \ | ? *`
 /// or control characters, no trailing `.` or space, and not a reserved device
 /// name such as `CON` or `COM1` (with or without an extension).

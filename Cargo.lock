@@ -118,6 +118,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -146,7 +152,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fwin-config",
- "fwin-path-name",
+ "fwin-path",
  "fwin-project-layout",
  "tempfile",
  "thiserror",
@@ -163,8 +169,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fwin-path-name"
+name = "fwin-path"
 version = "0.0.0"
+dependencies = [
+ "dunce",
+ "thiserror",
+]
 
 [[package]]
 name = "fwin-project-layout"
@@ -178,7 +188,7 @@ dependencies = [
 name = "fwin-project-layout-derive"
 version = "0.0.0"
 dependencies = [
- "fwin-path-name",
+ "fwin-path",
  "heck",
  "proc-macro2",
  "quote",

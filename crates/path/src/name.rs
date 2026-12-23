@@ -1,9 +1,4 @@
-//! One rule for "is this a safe single path component on Windows?", shared by
-//! the `#[derive(Layout)]` macro (checked at compile time) and the CLI
-//! (checked on user input).
-//!
-//! This crate has no dependencies, so any crate in the workspace, including
-//! the proc-macro crate, can use it without creating a dependency cycle.
+//! Validation for a single Windows path component.
 
 #![warn(missing_docs)]
 
@@ -15,6 +10,21 @@ const MAX_COMPONENT_UTF16: usize = 255;
 /// Characters Windows does not allow in a file or folder name. Control
 /// characters are rejected separately.
 const FORBIDDEN_CHARS: &str = "<>:\"/\\|?*";
+
+#[cfg(windows)]
+pub(crate) fn first_forbidden(mut units: impl Iterator<Item = u16>) -> Option<char> {
+    units.find_map(|unit| {
+        if unit < 0x20
+            || FORBIDDEN_CHARS
+                .encode_utf16()
+                .any(|forbidden| forbidden == unit)
+        {
+            char::from_u32(u32::from(unit))
+        } else {
+            None
+        }
+    })
+}
 
 /// Why a name is not a valid single path component.
 ///
@@ -77,7 +87,7 @@ impl std::error::Error for NameError {}
 /// # Examples
 ///
 /// ```
-/// use fwin_path_name::{NameError, validate_component};
+/// use fwin_path::{NameError, validate_component};
 ///
 /// assert_eq!(validate_component("Cargo.toml"), Ok(()));
 /// assert_eq!(validate_component("a/b"), Err(NameError::InvalidChar('/')));
