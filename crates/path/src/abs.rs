@@ -34,6 +34,9 @@ impl AbsPath {
             Some(Prefix::DeviceNS(_)) => {
                 return Err(PathError::DeviceNamespace(input_path));
             }
+            Some(Prefix::VerbatimUNC(server, share)) if server.is_empty() || share.is_empty() => {
+                return Err(PathError::UnsupportedPrefix(input_path));
+            }
             Some(Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _)) => {
                 if has_dot_component(input) {
                     return Err(PathError::NotNormalized(input_path));
@@ -205,12 +208,16 @@ impl AbsPath {
         if name == OsStr::new(".") || name == OsStr::new("..") {
             return Err(PathError::NotNormalized(name_path));
         }
+        if name.is_empty() {
+            return Err(PathError::InvalidComponent {
+                path: name_path,
+                error: crate::NameError::Empty,
+            });
+        }
 
         let mut components = normal_components(&self.inner);
         components.pop();
-        if !name.is_empty() {
-            components.push(name.to_os_string());
-        }
+        components.push(name.to_os_string());
         let prefix = first_prefix(&self.inner)
             .ok_or_else(|| PathError::UnsupportedPrefix(self.inner.clone()))?;
         let inner = compose(prefix, &components, &name_path)?;
@@ -335,6 +342,9 @@ fn compose(
             units
         }
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            if server.is_empty() || share.is_empty() {
+                return Err(PathError::UnsupportedPrefix(input.to_path_buf()));
+            }
             let mut units: Vec<_> = "\\\\?\\UNC\\".encode_utf16().collect();
             units.extend(server.encode_wide());
             units.push(u16::from(b'\\'));

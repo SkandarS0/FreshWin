@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use fwin_path::{AbsPath, PathError};
+use fwin_path::{AbsPath, NameError, PathError};
 
 #[test]
 fn normalizes_absolute_drive_path() -> Result<(), Box<dyn std::error::Error>> {
@@ -98,9 +98,15 @@ fn rejects_device_namespaces() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(path, Err(PathError::DeviceNamespace(_))));
 
     let reserved = AbsPath::new("nul");
+    assert!(matches!(reserved, Err(PathError::DeviceNamespace(_))));
+
+    let reserved_component = AbsPath::new(r"C:\dir\nul.txt");
     assert!(
-        matches!(&reserved, Ok(_) | Err(PathError::DeviceNamespace(_))),
-        "observed result: {reserved:?}"
+        matches!(
+            &reserved_component,
+            Ok(_) | Err(PathError::DeviceNamespace(_))
+        ),
+        "observed result: {reserved_component:?}"
     );
     Ok(())
 }
@@ -135,6 +141,14 @@ fn rejects_dot_components_in_verbatim_paths() {
 }
 
 #[test]
+fn rejects_verbatim_unc_paths_without_a_share() {
+    assert!(matches!(
+        AbsPath::new(r"\\?\UNC\server"),
+        Err(PathError::UnsupportedPrefix(_))
+    ));
+}
+
+#[test]
 fn exact_equality_hashing_and_case_insensitive_comparison() -> Result<(), Box<dyn std::error::Error>>
 {
     let upper = AbsPath::new(r"C:\A")?;
@@ -145,6 +159,10 @@ fn exact_equality_hashing_and_case_insensitive_comparison() -> Result<(), Box<dy
     let clone = upper.clone();
     assert_eq!(upper, clone);
     assert_eq!(hash(&upper), hash(&clone));
+
+    let sharp_s = AbsPath::new("C:\\straße")?;
+    let expanded = AbsPath::new("C:\\STRASSE")?;
+    assert!(!sharp_s.eq_ignore_case(&expanded));
     Ok(())
 }
 
@@ -232,6 +250,13 @@ fn with_file_name_replaces_the_final_component() -> Result<(), Box<dyn std::erro
     assert!(matches!(
         path.with_file_name(".."),
         Err(PathError::NotNormalized(_))
+    ));
+    assert!(matches!(
+        path.with_file_name(""),
+        Err(PathError::InvalidComponent {
+            error: NameError::Empty,
+            ..
+        })
     ));
     assert!(matches!(
         AbsPath::new(r"C:\")?.with_file_name("c"),
