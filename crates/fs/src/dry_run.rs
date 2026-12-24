@@ -6,7 +6,7 @@ use crate::{
     Existing, FsError, Op, Written,
     read::{self, EntryKind},
     scope,
-    sys::backend::Backend,
+    sys::{FileId, backend::Backend},
     txn::validation,
 };
 
@@ -151,9 +151,10 @@ impl DryRun {
         {
             return Err(invalid(to, "source and destination overlap"));
         }
+        let source_path = self.redirected(from).unwrap_or_else(|| from.clone());
         let source_id = backend
-            .file_id(from)
-            .map_err(|source| io_error(Op::Stat, from, source))?;
+            .file_id(&source_path)
+            .map_err(|source| io_error(Op::Stat, &source_path, source))?;
         if source_id.is_some()
             && backend
                 .file_id(to)
@@ -170,14 +171,9 @@ impl DryRun {
         if destination_kind == Some(EntryKind::Dir) {
             return Err(FsError::NotAFile(to.clone()));
         }
-        let parent = validation::parent(to)?;
-        if let (Some(source_id), Some(parent_id)) = (
-            source_id,
-            backend
-                .file_id_following(&parent)
-                .map_err(|source| io_error(Op::Stat, &parent, source))?,
-        ) && source_id.volume_serial != parent_id.volume_serial
-        {
+        let source_parent = validation::parent(&source_path)?;
+        let target_parent = validation::parent(to)?;
+        if !same_volume(source_id, &source_parent, &target_parent, backend)? {
             return Err(invalid(to, "cross-volume rename is not supported"));
         }
         let destination_exists = destination_kind.is_some();
@@ -340,6 +336,40 @@ impl DryRun {
     }
 }
 
+fn same_volume(
+    source_id: Option<FileId>,
+    source_parent: &AbsPath,
+    target_parent: &AbsPath,
+    backend: &dyn Backend,
+) -> Result<bool, FsError> {
+    let source_id = match source_id {
+        Some(id) => id,
+        None => nearest_existing_id(source_parent, backend)?,
+    };
+    let target_id = nearest_existing_id(target_parent, backend)?;
+    Ok(source_id.volume_serial == target_id.volume_serial)
+}
+
+fn nearest_existing_id(path: &AbsPath, backend: &dyn Backend) -> Result<FileId, FsError> {
+    let mut current = path.clone();
+    loop {
+        if let Some(id) = backend
+            .file_id_following(&current)
+            .map_err(|source| io_error(Op::Stat, &current, source))?
+        {
+            return Ok(id);
+        }
+        if current.is_root() {
+            return Err(io_error(
+                Op::Stat,
+                &current,
+                io::Error::from(io::ErrorKind::NotFound),
+            ));
+        }
+        current = validation::parent(&current)?;
+    }
+}
+
 fn replace_prefix(path: &AbsPath, prefix: &AbsPath, replacement: &AbsPath) -> Option<AbsPath> {
     if !path.starts_with_ignore_case(prefix) {
         return None;
@@ -364,5 +394,154 @@ fn io_error(op: Op, path: &AbsPath, source: io::Error) -> FsError {
         op,
         path: path.clone(),
         source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{error::Error, fs};
+
+    use super::*;
+    use crate::{
+        Existing,
+        sys::{
+            FileId,
+            backend::{Backend, SystemBackend},
+        },
+    };
+
+    struct VolumeBackend {
+        source: Option<AbsPath>,
+        source_parent: AbsPath,
+        destination_parent: AbsPath,
+        system: SystemBackend,
+    }
+
+    impl Backend for VolumeBackend {
+        fn file_id(&self, path: &AbsPath) -> io::Result<Option<FileId>> {
+            if self
+                .source
+                .as_ref()
+                .is_some_and(|source| source.eq_ignore_case(path))
+            {
+                return Ok(Some(file_id(1)));
+            }
+            self.system.file_id(path)
+        }
+
+        fn file_id_following(&self, path: &AbsPath) -> io::Result<Option<FileId>> {
+            if path.eq_ignore_case(&self.source_parent) {
+                return Ok(Some(file_id(1)));
+            }
+            if path.eq_ignore_case(&self.destination_parent) {
+                return Ok(Some(file_id(2)));
+            }
+            self.system.file_id_following(path)
+        }
+
+        fn entry_kind(&self, path: &AbsPath) -> io::Result<Option<EntryKind>> {
+            self.system.entry_kind(path)
+        }
+
+        fn rename(&self, from: &AbsPath, to: &AbsPath, replace: bool) -> io::Result<()> {
+            self.system.rename(from, to, replace)
+        }
+
+        fn remove_file(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_file(path)
+        }
+
+        fn remove_dir(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_dir(path)
+        }
+
+        fn remove_dir_all(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_dir_all(path)
+        }
+
+        fn create_dir(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.create_dir(path)
+        }
+
+        fn create_file(&self, path: &AbsPath, contents: &[u8], durable: bool) -> io::Result<()> {
+            self.system.create_file(path, contents, durable)
+        }
+
+        fn hard_link(&self, source: &AbsPath, target: &AbsPath) -> io::Result<()> {
+            self.system.hard_link(source, target)
+        }
+
+        fn is_readonly(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_readonly(path)
+        }
+
+        fn is_directory_following(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_directory_following(path)
+        }
+
+        fn is_directory_empty(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_directory_empty(path)
+        }
+    }
+
+    fn file_id(volume_serial: u64) -> FileId {
+        FileId {
+            volume_serial,
+            identifier: [0; 16],
+        }
+    }
+
+    fn assert_cross_volume(result: Result<Written, FsError>) {
+        assert!(matches!(
+            result,
+            Err(FsError::Invalid { reason, .. }) if reason == "cross-volume rename is not supported"
+        ));
+    }
+
+    #[test]
+    fn dry_run_rename_checks_nearest_existing_destination_parent() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source_parent = AbsPath::new(temp.path().join("source"))?;
+        let destination_parent = AbsPath::new(temp.path().join("destination"))?;
+        fs::create_dir(source_parent.as_path())?;
+        fs::create_dir(destination_parent.as_path())?;
+        let source = source_parent.join("source.txt")?;
+        fs::write(source.as_path(), b"source")?;
+        let target = destination_parent.join("new\\target.txt")?;
+        let backend = VolumeBackend {
+            source: Some(source.clone()),
+            source_parent,
+            destination_parent,
+            system: SystemBackend,
+        };
+
+        let result = DryRun::default().rename(&source, &target, Existing::Fail, &backend);
+
+        assert_cross_volume(result);
+        Ok(())
+    }
+
+    #[test]
+    fn dry_run_rename_checks_volume_for_virtual_source() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source_parent = AbsPath::new(temp.path().join("source"))?;
+        let destination_parent = AbsPath::new(temp.path().join("destination"))?;
+        fs::create_dir(source_parent.as_path())?;
+        fs::create_dir(destination_parent.as_path())?;
+        let source = source_parent.join("planned.txt")?;
+        let target = destination_parent.join("new\\target.txt")?;
+        let backend = VolumeBackend {
+            source: None,
+            source_parent,
+            destination_parent,
+            system: SystemBackend,
+        };
+        let mut dry_run = DryRun::default();
+        dry_run.write(&source, b"planned", Existing::Fail)?;
+
+        let result = dry_run.rename(&source, &target, Existing::Fail, &backend);
+
+        assert_cross_volume(result);
+        Ok(())
     }
 }
