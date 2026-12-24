@@ -1,6 +1,7 @@
-use std::{fs, io, path::Path};
+use std::{fs, io, os::windows::fs::MetadataExt, path::Path};
 
 use fwin_path::AbsPath;
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 use crate::{FsError, Op};
 
@@ -14,6 +15,15 @@ pub enum EntryKind {
     Dir,
     /// A symbolic link, junction, or other reparse point.
     Link,
+}
+
+pub(crate) fn metadata_is_link(metadata: &fs::Metadata) -> bool {
+    let file_type = metadata.file_type();
+    is_link(&file_type, metadata.file_attributes())
+}
+
+fn is_link(file_type: &fs::FileType, file_attributes: u32) -> bool {
+    file_type.is_symlink() || file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// Reads the contents of a file.
@@ -54,7 +64,7 @@ pub fn entry_kind(path: impl AsRef<Path>) -> Result<Option<EntryKind>, FsError> 
     match fs::symlink_metadata(path.as_path()) {
         Ok(metadata) => {
             let file_type = metadata.file_type();
-            if file_type.is_symlink() {
+            if metadata_is_link(&metadata) {
                 Ok(Some(EntryKind::Link))
             } else if file_type.is_dir() {
                 Ok(Some(EntryKind::Dir))
@@ -77,5 +87,25 @@ pub fn entry_kind(path: impl AsRef<Path>) -> Result<Option<EntryKind>, FsError> 
             path,
             source,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    #[test]
+    fn non_symlink_reparse_point_is_a_link() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("file");
+        fs::write(&path, b"contents")?;
+        let file_type = fs::symlink_metadata(path)?.file_type();
+
+        assert!(!file_type.is_symlink());
+        assert!(is_link(&file_type, FILE_ATTRIBUTE_REPARSE_POINT));
+
+        Ok(())
     }
 }

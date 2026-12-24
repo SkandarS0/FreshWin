@@ -8,7 +8,7 @@ use fwin_path::AbsPath;
 use super::{FileId, file_id, file_id_following, rename};
 use crate::{
     CancelToken,
-    read::EntryKind,
+    read::{self, EntryKind},
     retry::{self, RetryError, RetryPolicy},
 };
 
@@ -85,7 +85,7 @@ impl Backend for SystemBackend {
         match fs::symlink_metadata(path.as_path()) {
             Ok(metadata) => {
                 let kind = metadata.file_type();
-                if kind.is_symlink() {
+                if read::metadata_is_link(&metadata) {
                     Ok(Some(EntryKind::Link))
                 } else if kind.is_dir() {
                     Ok(Some(EntryKind::Dir))
