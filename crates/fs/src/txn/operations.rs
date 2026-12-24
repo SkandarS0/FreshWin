@@ -174,6 +174,9 @@ impl<'a> Operations<'a> {
         if destination_kind == Some(EntryKind::Dir) {
             return Err(FsError::NotAFile(to.clone()));
         }
+        if source_kind == EntryKind::Dir && destination_kind == Some(EntryKind::File) {
+            return Err(FsError::NotADirectory(to.clone()));
+        }
         let target_parent = validation::parent(to)?;
         let parent_id = self
             .backend
@@ -714,6 +717,27 @@ mod tests {
         drop(operations);
         assert!(super::undo::undo(&records, &backend).is_empty());
         assert_eq!(fs::read(source.as_path())?, b"source");
+        assert_eq!(fs::read(target.as_path())?, b"target");
+        Ok(())
+    }
+
+    #[test]
+    fn rename_rejects_directory_over_file() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = abs(temp.path())?;
+        let backend = SystemBackend;
+        let source = root.join("source")?;
+        let target = root.join("target")?;
+        fs::create_dir(source.as_path())?;
+        fs::write(target.as_path(), b"target")?;
+        let mut operations = operations(&root, &backend)?;
+
+        assert!(matches!(
+            operations.rename(&source, &target, Existing::Replace),
+            Err(crate::FsError::NotADirectory(path)) if path == target
+        ));
+        assert!(operations.records().is_empty());
+        assert!(source.as_path().is_dir());
         assert_eq!(fs::read(target.as_path())?, b"target");
         Ok(())
     }

@@ -170,6 +170,9 @@ impl DryRun {
         if destination_kind == Some(EntryKind::Dir) {
             return Err(FsError::NotAFile(to.clone()));
         }
+        if source_kind == EntryKind::Dir && destination_kind == Some(EntryKind::File) {
+            return Err(FsError::NotADirectory(to.clone()));
+        }
         let source_parent = validation::parent(&source_path)?;
         let target_parent = validation::parent(to)?;
         if !same_volume(source_id, &source_parent, &target_parent, backend)? {
@@ -509,6 +512,24 @@ mod tests {
         dry_run.rename(&source, &target, Existing::Fail, &SystemBackend)?;
 
         assert_eq!(dry_run.read_to_string(&target)?, "planned");
+        Ok(())
+    }
+
+    #[test]
+    fn dry_run_rename_rejects_directory_over_file() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source = AbsPath::new(temp.path().join("source"))?;
+        let target = AbsPath::new(temp.path().join("target"))?;
+        fs::create_dir(source.as_path())?;
+        fs::write(target.as_path(), b"target")?;
+        let mut dry_run = DryRun::default();
+
+        assert!(matches!(
+            dry_run.rename(&source, &target, Existing::Replace, &SystemBackend),
+            Err(FsError::NotADirectory(path)) if path == target
+        ));
+        assert!(source.as_path().is_dir());
+        assert_eq!(fs::read(target.as_path())?, b"target");
         Ok(())
     }
 
