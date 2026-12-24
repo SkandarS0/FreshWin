@@ -499,6 +499,20 @@ mod tests {
     }
 
     #[test]
+    fn dry_run_rename_preserves_virtual_file_contents() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source = AbsPath::new(temp.path().join("source.txt"))?;
+        let target = AbsPath::new(temp.path().join("target.txt"))?;
+        let mut dry_run = DryRun::default();
+        dry_run.write(&source, b"planned", Existing::Fail)?;
+
+        dry_run.rename(&source, &target, Existing::Fail, &SystemBackend)?;
+
+        assert_eq!(dry_run.read_to_string(&target)?, "planned");
+        Ok(())
+    }
+
+    #[test]
     fn dry_run_rename_checks_nearest_existing_destination_parent() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let source_parent = AbsPath::new(temp.path().join("source"))?;
