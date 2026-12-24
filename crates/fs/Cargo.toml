@@ -1,0 +1,30 @@
+[package]
+name = "fwin-fs"
+description = "Transactional Windows filesystem operations for FreshWin"
+keywords = ["windows", "filesystem", "transactions"]
+categories = ["filesystem"]
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+test-hooks = []
+
+[dependencies]
+fwin-path = { path = "../path" }
+fwin-win32 = { path = "../win32" }
+thiserror.workspace = true
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
