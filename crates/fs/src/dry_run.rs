@@ -155,7 +155,9 @@ impl DryRun {
         let source_id = backend
             .file_id(&source_path)
             .map_err(|source| io_error(Op::Stat, &source_path, source))?;
-        if source_id.is_some()
+        let destination_is_tombstoned = self.exact(to).is_some_and(|entry| entry.kind.is_none());
+        if !destination_is_tombstoned
+            && source_id.is_some()
             && backend
                 .file_id(to)
                 .map_err(|source| io_error(Op::Stat, to, source))?
@@ -513,6 +515,38 @@ mod tests {
         dry_run.rename(&source, &target, Existing::Fail, &SystemBackend)?;
 
         assert_eq!(dry_run.read_to_string(&target)?, "planned");
+        Ok(())
+    }
+
+    #[test]
+    fn dry_run_rename_can_swap_back_existing_file() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source = AbsPath::new(temp.path().join("source.txt"))?;
+        let target = AbsPath::new(temp.path().join("target.txt"))?;
+        fs::write(source.as_path(), b"source")?;
+        let mut dry_run = DryRun::default();
+
+        dry_run.rename(&source, &target, Existing::Fail, &SystemBackend)?;
+        dry_run.rename(&target, &source, Existing::Fail, &SystemBackend)?;
+
+        assert_eq!(dry_run.entry_kind(&source)?, Some(EntryKind::File));
+        assert_eq!(dry_run.entry_kind(&target)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn dry_run_rename_can_swap_back_existing_directory() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let source = AbsPath::new(temp.path().join("source"))?;
+        let target = AbsPath::new(temp.path().join("target"))?;
+        fs::create_dir(source.as_path())?;
+        let mut dry_run = DryRun::default();
+
+        dry_run.rename(&source, &target, Existing::Fail, &SystemBackend)?;
+        dry_run.rename(&target, &source, Existing::Fail, &SystemBackend)?;
+
+        assert_eq!(dry_run.entry_kind(&source)?, Some(EntryKind::Dir));
+        assert_eq!(dry_run.entry_kind(&target)?, None);
         Ok(())
     }
 
