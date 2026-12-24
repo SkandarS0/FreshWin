@@ -26,15 +26,20 @@ pub(crate) fn undo_with_retry<B: Backend + ?Sized>(
         })
         .collect::<Vec<_>>();
     let mut failures = Vec::new();
+    let mut failed_move_targets = Vec::new();
     for record in records.iter().rev() {
         if let Some(failure) = undo_record(
             record,
             &transaction_items,
             &created_items,
+            &failed_move_targets,
             !failures.is_empty(),
             backend,
             retry_policy,
         ) {
+            if let JournalRecord::Move { to, .. } = record {
+                failed_move_targets.push(to.clone());
+            }
             failures.push(failure);
         }
         if backend.crash_requested() {
@@ -56,6 +61,7 @@ fn undo_record<B: Backend + ?Sized>(
     record: &JournalRecord,
     transaction_items: &[(&AbsPath, crate::sys::FileId)],
     created_items: &[(&AbsPath, crate::sys::FileId)],
+    failed_move_targets: &[AbsPath],
     earlier_failure: bool,
     backend: &B,
     retry_policy: RetryPolicy,
@@ -111,9 +117,15 @@ fn undo_record<B: Backend + ?Sized>(
             Ok(_) => None,
             Err(error) => Some(error),
         },
-        JournalRecord::Keep { path, staged, id } => {
-            undo_keep(path, staged, *id, transaction_items, backend, retry_policy)
-        }
+        JournalRecord::Keep { path, staged, id } => undo_keep(
+            path,
+            staged,
+            *id,
+            transaction_items,
+            failed_move_targets,
+            backend,
+            retry_policy,
+        ),
         JournalRecord::Stage { path, staged, id } => {
             undo_stage(path, staged, *id, backend, retry_policy)
         }
@@ -129,6 +141,7 @@ fn undo_keep<B: Backend + ?Sized>(
     staged: &AbsPath,
     id: crate::sys::FileId,
     transaction_items: &[(&AbsPath, crate::sys::FileId)],
+    failed_move_targets: &[AbsPath],
     backend: &B,
     retry_policy: RetryPolicy,
 ) -> Option<RollbackFailure> {
@@ -167,6 +180,16 @@ fn undo_keep<B: Backend + ?Sized>(
             .iter()
             .any(|(item_path, item_id)| *item_id == found && item_path.eq_ignore_case(path))
     });
+    if target_is_transaction_item
+        && failed_move_targets
+            .iter()
+            .any(|failed_target| failed_target.eq_ignore_case(path))
+    {
+        return Some(RollbackFailure::new(
+            path,
+            "an earlier move could not be undone; retained original was left alone",
+        ));
+    }
     if staged_id != Some(id) || (!target_is_free && !target_is_transaction_item) {
         return Some(RollbackFailure::new(
             path,
@@ -605,6 +628,47 @@ mod tests {
         assert_eq!(failures.len(), 1);
         assert_eq!(fs::read(from.as_path())?, b"unrelated item");
         assert_eq!(fs::read(to.as_path())?, b"transaction item");
+        Ok(())
+    }
+
+    #[test]
+    fn keep_does_not_replace_item_when_its_move_undo_failed() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = abs(temp.path())?;
+        let backend = SystemBackend;
+        let from = root.join("source.txt")?;
+        let target = root.join("target.txt")?;
+        let retained = root.join("retained.txt")?;
+        write_file(&target, b"original")?;
+        let original_id = id(&target, &backend)?;
+        fs::hard_link(target.as_path(), retained.as_path())?;
+        write_file(&from, b"transaction item")?;
+        let moved_id = id(&from, &backend)?;
+        backend.rename(&from, &target, true)?;
+        write_file(&from, b"unrelated occupant")?;
+
+        let records = [
+            JournalRecord::Keep {
+                path: target.clone(),
+                staged: retained.clone(),
+                id: original_id,
+            },
+            JournalRecord::Create {
+                path: from.clone(),
+                id: moved_id,
+            },
+            JournalRecord::Move {
+                from: from.clone(),
+                to: target.clone(),
+                id: moved_id,
+            },
+        ];
+        let failures = undo(&records, &backend);
+
+        assert_eq!(fs::read(from.as_path())?, b"unrelated occupant");
+        assert_eq!(fs::read(target.as_path())?, b"transaction item");
+        assert_eq!(fs::read(retained.as_path())?, b"original");
+        assert_eq!(failures.len(), 2);
         Ok(())
     }
 
