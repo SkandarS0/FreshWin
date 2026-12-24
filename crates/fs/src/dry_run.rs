@@ -203,12 +203,13 @@ impl DryRun {
                 })
             })
             .collect();
+        let source_contents = self.exact(from).and_then(|entry| entry.contents.clone());
         let source_base = self.redirected(from).unwrap_or_else(|| from.clone());
         self.redirects.push(Redirect {
             destination: to.clone(),
             source: source_base,
         });
-        self.set(to, Some(source_kind), None, false);
+        self.set(to, Some(source_kind), source_contents, false);
         for entry in moved_entries {
             self.set(&entry.path, entry.kind, entry.contents, entry.recursive);
         }
