@@ -166,7 +166,6 @@ impl DryRun {
                 "source and destination identify the same filesystem item",
             ));
         }
-        self.ensure_parents(to)?;
         let destination_kind = self.entry_kind(to)?;
         if destination_kind == Some(EntryKind::Dir) {
             return Err(FsError::NotAFile(to.clone()));
@@ -186,6 +185,7 @@ impl DryRun {
         } else {
             validation::validate_new_name(to)?;
         }
+        self.ensure_parents(to)?;
 
         let moved_entries: Vec<OverlayEntry> = self
             .entries
@@ -518,6 +518,33 @@ mod tests {
         let result = DryRun::default().rename(&source, &target, Existing::Fail, &backend);
 
         assert_cross_volume(result);
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_cross_volume_rename_does_not_add_destination_parents() -> Result<(), Box<dyn Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let source_parent = AbsPath::new(temp.path().join("source"))?;
+        let destination_parent = AbsPath::new(temp.path().join("destination"))?;
+        fs::create_dir(source_parent.as_path())?;
+        fs::create_dir(destination_parent.as_path())?;
+        let source = source_parent.join("source.txt")?;
+        fs::write(source.as_path(), b"source")?;
+        let new_parent = destination_parent.join("new")?;
+        let target = new_parent.join("target.txt")?;
+        let backend = VolumeBackend {
+            source: Some(source.clone()),
+            source_parent,
+            destination_parent,
+            system: SystemBackend,
+        };
+        let mut dry_run = DryRun::default();
+
+        let result = dry_run.rename(&source, &target, Existing::Fail, &backend);
+
+        assert_cross_volume(result);
+        assert_eq!(dry_run.entry_kind(&new_parent)?, None);
         Ok(())
     }
 
