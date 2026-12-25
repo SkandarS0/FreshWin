@@ -11,9 +11,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+fwin-fs = { path = "../fs" }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.1"
 thiserror.workspace = true
+
+[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

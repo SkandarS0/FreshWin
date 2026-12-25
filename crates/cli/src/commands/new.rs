@@ -3,11 +3,11 @@ use crate::commands::RootBranchContext;
 use crate::commands::init::ensure_initialized;
 use crate::layout::ProjectLayout;
 use fwin_config::Config;
+use fwin_config::ConfigError;
 use fwin_config::app::AppConfig;
 use fwin_config::project::ProjectConfig;
-use std::fs;
-use std::io::ErrorKind;
-use std::path::PathBuf;
+use fwin_fs::{Existing, FsError, TransactionError};
+use fwin_project_layout::Entry;
 
 /// Help text shown after the options of `fwin new --help`.
 pub const AFTER_LONG_HELP: &str = r#"Examples:
@@ -38,22 +38,24 @@ Project layout:
 /// Why `fwin new` failed.
 #[derive(Debug, thiserror::Error)]
 pub enum NewCommandError {
-    #[error("`{}` already exists", .0.display())]
-    AlreadyExists(PathBuf),
-
-    #[error("cannot create `{}`", path.display())]
-    Create {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-
-    /// The project folders could not be created.
     #[error(transparent)]
-    LayoutError(#[from] fwin_project_layout::LayoutError),
+    Filesystem(FsError),
 
-    /// AppConfig or ProjectConfig errors.
+    /// A filesystem transaction failed.
     #[error(transparent)]
-    ConfigError(#[from] fwin_config::ConfigError),
+    Transaction(Box<TransactionError<ConfigError>>),
+}
+
+impl From<TransactionError<ConfigError>> for NewCommandError {
+    fn from(error: TransactionError<ConfigError>) -> Self {
+        let TransactionError { error, rollback } = error;
+        if rollback.is_none()
+            && let ConfigError::Transaction(FsError::AlreadyExists(path)) = error.root()
+        {
+            return Self::Filesystem(FsError::AlreadyExists(path.clone()));
+        }
+        Self::Transaction(Box::new(TransactionError { error, rollback }))
+    }
 }
 
 /// Arguments of `fwin new`.
@@ -95,48 +97,148 @@ impl Command for NewCommandArgs {
             eprintln!("Using home {}", ctx.home);
         }
 
-        if ensure_initialized(&ctx.home)? && !ctx.root_args.quiet {
-            eprintln!("Initialized fwin home at {}", ctx.home.path().display());
-        }
+        let project = ProjectLayout::at(&dir);
+        let initialized = ctx.fs.transaction(|transaction| {
+            let initialized = ensure_initialized(transaction, &ctx.home)?;
+            transaction.create_dir_new(&dir)?;
 
-        fs::create_dir_all(projects).map_err(|source| NewCommandError::Create {
-            path: projects.to_path_buf(),
-            source,
-        })?;
-
-        fs::create_dir(&dir).map_err(|source| match source.kind() {
-            ErrorKind::AlreadyExists => NewCommandError::AlreadyExists(dir.clone()),
-            _ => NewCommandError::Create {
-                path: dir.clone(),
-                source,
-            },
-        })?;
-
-        let populate = || -> Result<(), NewCommandError> {
-            let project = ProjectLayout::at(&dir);
-            project.create_all()?;
+            for entry in project.entries().into_iter().skip(1) {
+                match entry {
+                    Entry::Dir(path) => {
+                        transaction.create_dir(path)?;
+                    }
+                    Entry::File { path, content } => {
+                        transaction.write(path, content.as_bytes(), Existing::Fail)?;
+                    }
+                }
+            }
 
             ProjectConfig::default()
                 .description(&self.description)
-                .write(project.config.path())?;
+                .write(transaction, project.config.path())?;
 
             if self.default {
-                AppConfig::update_or_default(layout.config.path(), |c| c.project(&self.name))?;
+                AppConfig::update_or_default(transaction, layout.config.path(), |c| {
+                    c.project(&self.name)
+                })?;
             }
-
-            Ok(())
-        };
-
-        populate().inspect_err(|_| {
-            // Best effort: the original error is the one worth reporting.
-            let _ = fs::remove_dir_all(&dir);
+            Ok(initialized)
         })?;
+
+        if initialized && !ctx.root_args.quiet {
+            eprintln!("Initialized fwin home at {}", ctx.home.path().display());
+        }
 
         if !ctx.root_args.quiet {
             eprintln!("Created project `{}`", self.name);
         }
         println!("{}", dir.display());
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::{error::Error, path::Path};
+
+    use crate::{commands::RootBranchArgs, home::Home};
+    use fwin_fs::Fs;
+
+    use super::*;
+
+    fn run_new(
+        home_path: &Path,
+        name: &str,
+        description: &str,
+        default: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let home = Home::resolve(Some(home_path))?;
+        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let root_args = RootBranchArgs {
+            home: Some(home_path.to_path_buf()),
+            quiet: true,
+        };
+        NewCommandArgs {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            default,
+        }
+        .run(RootBranchContext {
+            root_args: &root_args,
+            home,
+            fs,
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn creates_project_layout_and_updates_default_in_one_transaction() -> Result<(), Box<dyn Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        run_new(&home, "demo", "sample project", true)?;
+
+        let project = ProjectLayout::at(home.join("Projects").join("demo"));
+        assert!(project.custom.registry.exists());
+        assert!(project.custom.drivers.exists());
+        assert!(project.iso.r#in.exists());
+        assert!(!project.custom.answer.autounattend.exists());
+        assert_eq!(
+            ProjectConfig::read(project.config.path())?,
+            ProjectConfig::default().description("sample project")
+        );
+        assert_eq!(AppConfig::read(home.join("fwin.toml"))?.project, "demo");
+        Ok(())
+    }
+
+    #[test]
+    fn existing_project_is_reported_without_replacing_it() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        run_new(&home, "demo", "first", false)?;
+
+        let error = run_new(&home, "demo", "second", false).unwrap_err();
+        let error = error
+            .downcast_ref::<NewCommandError>()
+            .expect("a duplicate project should have a command error");
+        assert!(matches!(
+            error,
+            NewCommandError::Filesystem(FsError::AlreadyExists(_))
+        ));
+        assert!(!error.to_string().contains(r"\\?\"));
+        assert!(!error.to_string().contains("filesystem transaction failed"));
+        assert!(
+            error
+                .to_string()
+                .ends_with(r"\Projects\demo already exists")
+        );
+        let project = ProjectLayout::at(home.join("Projects").join("demo"));
+        assert_eq!(
+            ProjectConfig::read(project.config.path())?.description,
+            "first"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn config_failure_rolls_back_the_new_project() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(&home)?;
+        std::fs::write(home.join("fwin.toml"), "not valid TOML =")?;
+
+        let error = run_new(&home, "demo", "", true).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<NewCommandError>(),
+            Some(NewCommandError::Transaction(_))
+        ));
+        assert!(!home.join("Projects").join("demo").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.join("fwin.toml"))?,
+            "not valid TOML ="
+        );
         Ok(())
     }
 }

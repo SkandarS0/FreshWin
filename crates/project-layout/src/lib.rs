@@ -1,9 +1,9 @@
-//! Declare a project's directory tree as Rust types, then create it on disk.
+//! Describe a project's directory tree as Rust types.
 //!
 //! A *layout* is a struct whose fields are the files and directories that
 //! should exist under some root. Deriving `Layout` gives you typed paths
 //! (`project.source.main.path()` instead of `root.join("Source").join("main.rs")`)
-//! and a single call that creates the whole tree.
+//! and an ordered description of the whole tree.
 //!
 //! # Example
 //!
@@ -26,19 +26,18 @@
 //!     logs: Dir,
 //! }
 //!
-//! # fn main() -> Result<(), fwin_project_layout::LayoutError> {
+//! # fn main() {
 //! // Describing the layout only computes paths; the disk is untouched.
 //! let project = Project::at("my-project");
 //! assert!(!project.exists());
 //!
-//! // This creates `my-project`, `my-project/Source/main.rs`,
-//! // `my-project/project.toml` and `my-project/Logs`.
-//! project.create_all()?;
+//! // Entries are ordered with each directory before its children.
+//! let entries = project.entries();
+//! assert_eq!(entries.len(), 4);
 //!
 //! // Children are plain fields, because `Dir<T>` dereferences to `T`.
 //! let main_rs = project.source.main.path();
 //! # let _ = main_rs;
-//! # Ok(())
 //! # }
 //! ```
 //!
@@ -50,7 +49,7 @@
 //! - `#[derive(Layout)]` turns a struct of [`Dir`] and [`File`] fields into a
 //!   layout and generates its `at` constructor. Its attributes are documented
 //!   on the derive macro.
-//! - [`LayoutError`] is returned when something cannot be created.
+//! - [`Entry`] describes a directory or seeded file in the layout.
 //!
 //! # Using paths
 //!
@@ -86,19 +85,10 @@
 //! # Behavior
 //!
 //! - **Describing is free.** `Project::at(root)` and everything reachable from
-//!   it only compute paths. Nothing touches the disk until you call a
-//!   `create` method.
-//! - **Existing files are kept.** [`Dir::create_all`] skips files that already
-//!   exist. [`Dir::create_all_overwriting`] replaces the ones that have seed
-//!   content.
+//!   it only compute paths. Use [`Dir::entries`] to get the ordered entries.
 //! - **Unseeded files are only tracked.** A [`File`] field with none of
-//!   `content`, `content_file` or `empty` gives you its path, but the layout
-//!   never creates or touches it. This is for files another part of your
-//!   program writes.
-//! - **Creation is not transactional.** Creation stops at the first error, in
-//!   field declaration order. Whatever was created before the error stays on
-//!   disk. Replacing a file is not atomic either: a failed overwrite can leave
-//!   the file empty or partly written.
+//!   `content`, `content_file` or `empty` gives you its path, but it is omitted
+//!   from entries. This is for files another part of your program writes.
 //! - **Names are checked at compile time.** Every name must be a single path
 //!   component that Windows can create, and two fields may not resolve to the
 //!   same name when compared case-insensitively. A violation is a compile
@@ -107,12 +97,10 @@
 #![warn(missing_docs)]
 
 mod dir;
-mod error;
 mod file;
 mod layout;
 
-pub use dir::Dir;
-pub use error::LayoutError;
+pub use dir::{Dir, Entry};
 pub use file::File;
 pub use layout::Layout;
 
@@ -124,18 +112,22 @@ pub mod __private {
     use std::path::PathBuf;
 
     pub use crate::file::Seed;
-    pub use crate::layout::Overwrite;
-    use crate::{Dir, File, Layout, LayoutError};
+    use crate::{Dir, Entry, File, Layout};
 
     pub fn new_file(path: PathBuf, seed: Seed) -> File {
         File::new(path, seed)
     }
 
-    pub fn create_dir<T: Layout>(dir: &Dir<T>, overwrite: Overwrite) -> Result<(), LayoutError> {
-        dir.create_all_with(overwrite)
+    pub fn append_dir<T: Layout>(dir: &Dir<T>, entries: &mut Vec<Entry>) {
+        dir.append_entries(entries);
     }
 
-    pub fn create_file(file: &File, overwrite: Overwrite) -> Result<(), LayoutError> {
-        file.create_for_bulk(overwrite)
+    pub fn append_file(file: &File, entries: &mut Vec<Entry>) {
+        if let Seed::Content(content) = file.seed() {
+            entries.push(Entry::File {
+                path: file.path().to_path_buf(),
+                content,
+            });
+        }
     }
 }

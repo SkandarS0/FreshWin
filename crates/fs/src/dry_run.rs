@@ -251,7 +251,7 @@ impl DryRun {
     fn ensure_parents(&mut self, path: &AbsPath) -> Result<(), FsError> {
         let missing = validation::missing_parents(
             path,
-            |current| self.entry_kind(current),
+            |current| self.entry_kind_for_parent(current),
             |current| Ok(fs::metadata(current.as_path()).is_ok_and(|metadata| metadata.is_dir())),
         )?;
         for directory in missing {
@@ -259,6 +259,21 @@ impl DryRun {
             self.set(&directory, Some(EntryKind::Dir), None, false);
         }
         Ok(())
+    }
+
+    fn entry_kind_for_parent(&self, path: &AbsPath) -> Result<Option<EntryKind>, FsError> {
+        if let Some(scope_root) = &self.scope {
+            let resolved = scope::resolve(path, true)?;
+            if scope_root.starts_with_ignore_case(&resolved)
+                && !scope_root.eq_ignore_case(&resolved)
+            {
+                if let Some(entry) = self.exact(path) {
+                    return Ok(entry.kind);
+                }
+                return read::entry_kind(path.as_path());
+            }
+        }
+        self.entry_kind(path)
     }
 
     fn check_parent_overlay(&self, path: &AbsPath) -> Result<bool, FsError> {

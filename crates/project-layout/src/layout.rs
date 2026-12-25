@@ -1,18 +1,6 @@
 use std::path::Path;
 
-use crate::error::Result;
-
-/// Whether creating a layout replaces seeded files that already exist.
-///
-/// Used by the code `#[derive(Layout)]` generates; not part of the public API.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Overwrite {
-    /// Keep existing files as they are.
-    Keep,
-    /// Replace the content of existing seeded files.
-    Replace,
-}
+use crate::Entry;
 
 /// A group of children (directories and files) that lives inside a `Dir<T>`.
 ///
@@ -24,17 +12,14 @@ pub trait Layout: Sized {
     #[doc(hidden)]
     fn build(path: &Path) -> Self;
 
-    /// Create this group's children. Called by `Dir::create_all`
-    /// and `Dir::create_all_overwriting`.
+    /// Append this group's entries in field declaration order.
     #[doc(hidden)]
-    fn create_children(&self, overwrite: Overwrite) -> Result<()>;
+    fn append_entries(&self, entries: &mut Vec<Entry>);
 }
 
 /// `()` is a group with no children, which makes a plain `Dir` just `Dir<()>`.
 impl Layout for () {
     fn build(_path: &Path) -> Self {}
 
-    fn create_children(&self, _overwrite: Overwrite) -> Result<()> {
-        Ok(())
-    }
+    fn append_entries(&self, _entries: &mut Vec<Entry>) {}
 }

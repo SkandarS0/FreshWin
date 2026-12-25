@@ -1,6 +1,7 @@
 //! Works out fwin's home directory and records how it was chosen.
 
 use crate::layout::AppLayout;
+use fwin_fs::{EntryKind, FsError, entry_kind};
 use fwin_project_layout::Dir;
 use std::env;
 use std::ffi::OsString;
@@ -53,6 +54,8 @@ pub enum HomeError {
         #[source]
         error: io::Error,
     },
+    #[error("cannot inspect fwin home config: {0}")]
+    Filesystem(#[from] FsError),
     #[error(
         "cannot determine fwin's home: pass --home, set FWIN_HOME, run inside a \
          directory that has a fwin.toml, or set USERPROFILE"
@@ -95,14 +98,13 @@ impl Home {
         }
 
         let cwd = cwd().map_err(HomeError::CurrentDir)?;
-        if let Some(dir) = cwd
-            .ancestors()
-            .find(|d| AppLayout::at(d).config.path().is_file())
-        {
-            return Ok(Self {
-                path: dir.to_path_buf(),
-                source: HomeSource::Discovered,
-            });
+        for dir in cwd.ancestors() {
+            if entry_kind(AppLayout::at(dir).config.path())? == Some(EntryKind::File) {
+                return Ok(Self {
+                    path: dir.to_path_buf(),
+                    source: HomeSource::Discovered,
+                });
+            }
         }
 
         let profile = user_profile.ok_or(HomeError::NoHomeDir)?;

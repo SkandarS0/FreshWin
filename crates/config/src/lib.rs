@@ -9,9 +9,12 @@
 //!
 //! ```ignore
 //! use fwin_config::{Config, app::AppConfig};
+//! use fwin_fs::Fs;
 //!
-//! let config = AppConfig::read(path)?;
-//! let config = AppConfig::update(path, |c| c.project("other"))?; // read, edit, write back
+//! let fs = Fs::new(r"C:\fwin\journal")?;
+//! let config = fs.transaction(|tx| {
+//!     AppConfig::update(tx, r"C:\fwin\fwin.toml", |c| c.project("other"))
+//! })?;
 //! ```
 //!
 //! # Adding a version
@@ -41,7 +44,6 @@
 
 mod config;
 mod error;
-mod file;
 mod versioned;
 
 pub mod app;
