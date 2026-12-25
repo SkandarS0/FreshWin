@@ -126,7 +126,7 @@ impl Command for NewCommandArgs {
         })?;
 
         if initialized && !ctx.root_args.quiet {
-            eprintln!("Initialized fwin home at {}", ctx.home.path().display());
+            eprintln!("Initialized fwin home at {}", ctx.home.path());
         }
 
         if !ctx.root_args.quiet {
@@ -155,7 +155,8 @@ mod tests {
         default: bool,
     ) -> Result<(), Box<dyn Error>> {
         let home = Home::resolve(Some(home_path))?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let root_args = RootBranchArgs {
             home: Some(home_path.to_path_buf()),
             quiet: true,

@@ -45,7 +45,8 @@ fn try_main() -> anyhow::Result<()> {
 
     let home = Home::resolve(root_args.home.as_deref())?;
     let cancel_token = CancelToken::new();
-    let fs = Fs::new(home.path().join(".fwin").join("journal"))?
+    let journal_dir = home.path().join(".fwin")?.join("journal")?;
+    let fs = Fs::new(journal_dir)?
         .scoped(home.path())?
         .cancel_token(cancel_token.clone());
     fwin_win32::set_interrupt_handler(move |_| cancel_token.cancel())?;

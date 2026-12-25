@@ -54,7 +54,7 @@ impl Command for InitCommandArgs {
 
         if !ctx.root_args.quiet {
             if created {
-                eprintln!("Initialized fwin home at {}", ctx.home.path().display());
+                eprintln!("Initialized fwin home at {}", ctx.home.path());
             } else {
                 eprintln!("Already initialized");
             }
@@ -75,7 +75,8 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let home_path = temp.path().join("home");
         let home = Home::resolve(Some(&home_path))?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let mut transaction = fs.begin()?;
 
         assert!(ensure_initialized(&mut transaction, &home)?);
@@ -94,7 +95,8 @@ mod tests {
     fn initialization_leaves_an_existing_config_unchanged() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let home = Home::resolve(Some(temp.path()))?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let mut transaction = fs.begin()?;
 
         assert!(ensure_initialized(&mut transaction, &home)?);
@@ -116,16 +118,15 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let home_path = temp.path().join("home");
         let home = Home::resolve(Some(&home_path))?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?
-            .scoped(home.path())?
-            .dry_run(true);
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?.dry_run(true);
         let mut transaction = fs.begin()?;
 
         assert!(ensure_initialized(&mut transaction, &home)?);
         let report = transaction.commit()?;
 
         assert!(report.dry_run);
-        assert!(!home.path().exists());
+        assert!(!home.path().as_path().exists());
         assert!(!home.layout().config.path().exists());
         Ok(())
     }
@@ -137,7 +138,8 @@ mod tests {
         let home = Home::resolve(Some(temp.path()))?;
         let layout = home.layout();
         std::fs::create_dir(layout.config.path())?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let mut transaction = fs.begin()?;
 
         let error = ensure_initialized(&mut transaction, &home)
@@ -153,7 +155,8 @@ mod tests {
     fn create_policy_is_skip_for_existing_config() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let home = Home::resolve(Some(temp.path()))?;
-        let fs = Fs::new(home.path().join(".fwin").join("journal"))?.scoped(home.path())?;
+        let journal_dir = home.path().join(".fwin")?.join("journal")?;
+        let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let layout = home.layout();
         let path = layout.config.path();
         let mut transaction = fs.begin()?;

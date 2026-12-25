@@ -2,12 +2,13 @@
 
 use crate::layout::AppLayout;
 use fwin_fs::{EntryKind, FsError, entry_kind};
+use fwin_path::{AbsPath, PathError};
 use fwin_project_layout::Dir;
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// The environment variable that can set the home directory.
 const ENV_VAR: &str = "FWIN_HOME";
@@ -39,7 +40,7 @@ impl fmt::Display for HomeSource {
 /// fwin's home directory and how it was chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Home {
-    path: PathBuf,
+    path: AbsPath,
     source: HomeSource,
 }
 
@@ -52,7 +53,7 @@ pub enum HomeError {
         origin: HomeSource,
         path: PathBuf,
         #[source]
-        error: io::Error,
+        error: PathError,
     },
     #[error("cannot inspect fwin home config: {0}")]
     Filesystem(#[from] FsError),
@@ -100,22 +101,33 @@ impl Home {
         let cwd = cwd().map_err(HomeError::CurrentDir)?;
         for dir in cwd.ancestors() {
             if entry_kind(AppLayout::at(dir).config.path())? == Some(EntryKind::File) {
-                return Ok(Self {
+                let path = AbsPath::new(dir).map_err(|error| HomeError::InvalidPath {
+                    origin: HomeSource::Discovered,
                     path: dir.to_path_buf(),
+                    error,
+                })?;
+                return Ok(Self {
+                    path,
                     source: HomeSource::Discovered,
                 });
             }
         }
 
         let profile = user_profile.ok_or(HomeError::NoHomeDir)?;
+        let path = profile.join("fwin");
+        let path = AbsPath::new(&path).map_err(|error| HomeError::InvalidPath {
+            origin: HomeSource::UserProfile,
+            path,
+            error,
+        })?;
         Ok(Self {
-            path: profile.join("fwin"),
+            path,
             source: HomeSource::UserProfile,
         })
     }
 
     fn explicit(path: &Path, source: HomeSource) -> Result<Self, HomeError> {
-        let absolute = path::absolute(path).map_err(|error| HomeError::InvalidPath {
+        let absolute = AbsPath::new(path).map_err(|error| HomeError::InvalidPath {
             origin: source,
             path: path.to_path_buf(),
             error,
@@ -126,7 +138,7 @@ impl Home {
         })
     }
 
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> &AbsPath {
         &self.path
     }
 
@@ -141,7 +153,7 @@ impl Home {
 
 impl fmt::Display for Home {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.path.display(), self.source)
+        write!(f, "{} ({})", self.path, self.source)
     }
 }
 
@@ -163,7 +175,7 @@ mod tests {
     fn flag_wins_over_env_and_never_reads_the_cwd() {
         let env_home = Some(OsString::from(r"E:\from-env"));
         let home = Home::resolve_with(Some(Path::new(r"D:\fwin")), env_home, no_cwd, None).unwrap();
-        assert_eq!(home.path, PathBuf::from(r"D:\fwin"));
+        assert_eq!(home.path, AbsPath::new(r"D:\fwin").unwrap());
         assert_eq!(home.source, HomeSource::Flag);
     }
 
@@ -171,7 +183,7 @@ mod tests {
     fn env_is_used_without_a_flag() {
         let env_home = Some(OsString::from(r"E:\from-env"));
         let home = Home::resolve_with(None, env_home, no_cwd, None).unwrap();
-        assert_eq!(home.path, PathBuf::from(r"E:\from-env"));
+        assert_eq!(home.path, AbsPath::new(r"E:\from-env").unwrap());
         assert_eq!(home.source, HomeSource::Env);
     }
 
@@ -208,7 +220,7 @@ mod tests {
         fs::write(AppLayout::at(root.path()).config.path(), "").unwrap();
 
         let home = Home::resolve_with(None, None, || Ok(nested), None).unwrap();
-        assert_eq!(home.path, root.path());
+        assert_eq!(home.path, AbsPath::new(root.path()).unwrap());
         assert_eq!(home.source, HomeSource::Discovered);
     }
 
@@ -217,7 +229,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home =
             Home::resolve_with(None, None, || Ok(root.path().to_path_buf()), profile()).unwrap();
-        assert_eq!(home.path, PathBuf::from(r"C:\Users\x").join("fwin"));
+        assert_eq!(
+            home.path,
+            AbsPath::new(PathBuf::from(r"C:\Users\x").join("fwin")).unwrap()
+        );
         assert_eq!(home.source, HomeSource::UserProfile);
     }
 

@@ -19,7 +19,7 @@ impl Command for WhereCommandArgs {
     type Error = WhereCommandError;
 
     fn run(&self, ctx: Self::Context<'_>) -> Result<(), Self::Error> {
-        println!("{}", ctx.home.path().display());
+        println!("{}", ctx.home.path());
 
         if !ctx.root_args.quiet {
             let initialized = entry_kind(ctx.home.layout().config.path())? == Some(EntryKind::File);
