@@ -17,7 +17,7 @@ test-hooks = []
 fwin-path = { path = "../path" }
 fwin-win32 = { path = "../win32" }
 thiserror.workspace = true
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
