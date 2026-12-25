@@ -19,10 +19,15 @@ impl Command for WhereCommandArgs {
     type Error = WhereCommandError;
 
     fn run(&self, ctx: Self::Context<'_>) -> Result<(), Self::Error> {
+        let initialized = if !ctx.root_args.quiet {
+            Some(entry_kind(ctx.home.layout().config.path())? == Some(EntryKind::File))
+        } else {
+            None
+        };
+
         println!("{}", ctx.home.path());
 
-        if !ctx.root_args.quiet {
-            let initialized = entry_kind(ctx.home.layout().config.path())? == Some(EntryKind::File);
+        if let Some(initialized) = initialized {
             let note = if initialized {
                 ""
             } else {
