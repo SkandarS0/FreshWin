@@ -20,7 +20,7 @@ impl Command for WhereCommandArgs {
 
     fn run(&self, ctx: Self::Context<'_>) -> Result<(), Self::Error> {
         let initialized = entry_kind(ctx.home.layout().config.path())? == Some(EntryKind::File);
-        println!("{}", ctx.home);
+        println!("{}", ctx.home.path().display());
 
         if !ctx.root_args.quiet {
             let note = if initialized {
