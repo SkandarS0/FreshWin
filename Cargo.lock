@@ -152,8 +152,10 @@ dependencies = [
  "anyhow",
  "clap",
  "fwin-config",
+ "fwin-fs",
  "fwin-path",
  "fwin-project-layout",
+ "fwin-win32",
  "tempfile",
  "thiserror",
 ]
@@ -162,6 +164,7 @@ dependencies = [
 name = "fwin-config"
 version = "0.0.0"
 dependencies = [
+ "fwin-fs",
  "serde",
  "tempfile",
  "thiserror",
@@ -192,7 +195,6 @@ name = "fwin-project-layout"
 version = "0.0.0"
 dependencies = [
  "fwin-project-layout-derive",
- "thiserror",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
     let krate = &input.krate;
 
     let build_fields = input.fields.iter().map(|field| build_field(field, krate));
-    let create_calls = input.fields.iter().map(|field| create_call(field, krate));
+    let append_calls = input.fields.iter().map(|field| append_call(field, krate));
 
     quote! {
         impl #krate::Layout for #ident {
@@ -19,18 +19,17 @@ pub fn expand(input: &LayoutInput) -> TokenStream {
                 }
             }
 
-            fn create_children(
+            fn append_entries(
                 &self,
-                overwrite: #krate::__private::Overwrite,
-            ) -> ::std::result::Result<(), #krate::LayoutError> {
-                #(#create_calls)*
-                ::std::result::Result::Ok(())
+                entries: &mut ::std::vec::Vec<#krate::Entry>,
+            ) {
+                #(#append_calls)*
             }
         }
 
         impl #ident {
             /// Builds this layout rooted at `root`. Touches nothing on disk;
-            /// call `create_all` on the result to create it.
+            /// call `entries` on the result to describe it.
             pub fn at(
                 root: impl ::std::convert::Into<::std::path::PathBuf>,
             ) -> #krate::Dir<Self> {
@@ -62,11 +61,11 @@ fn build_field(field: &LayoutField, krate: &Path) -> TokenStream {
     quote! { #ident: #value }
 }
 
-fn create_call(field: &LayoutField, krate: &Path) -> TokenStream {
+fn append_call(field: &LayoutField, krate: &Path) -> TokenStream {
     let ident = &field.ident;
 
     match field.kind {
-        FieldKind::Dir => quote! { #krate::__private::create_dir(&self.#ident, overwrite)?; },
-        FieldKind::File(_) => quote! { #krate::__private::create_file(&self.#ident, overwrite)?; },
+        FieldKind::Dir => quote! { #krate::__private::append_dir(&self.#ident, entries); },
+        FieldKind::File(_) => quote! { #krate::__private::append_file(&self.#ident, entries); },
     }
 }

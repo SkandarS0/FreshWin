@@ -1,6 +1,6 @@
 [package]
 name = "fwin-project-layout"
-description = "Declare a directory tree as Rust types, then create it on disk"
+description = "Describe a directory tree with Rust types"
 keywords = ["directory", "layout", "filesystem", "scaffold", "derive"]
 categories = ["filesystem"]
 version.workspace = true
@@ -12,7 +12,6 @@ publish.workspace = true
 
 [dependencies]
 fwin-project-layout-derive = { path = "../project-layout-derive" }
-thiserror.workspace = true
 
 [lints]
 workspace = true

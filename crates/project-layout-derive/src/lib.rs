@@ -51,8 +51,8 @@ use syn::{DeriveInput, parse_macro_input};
 /// - `impl Layout for Project`, which lets `Project` be used as `Dir<Project>`
 ///   and as the layout of a nested directory.
 /// - `Project::at(root)`, which returns a `Dir<Project>` rooted at `root`.
-///   It only computes paths; nothing is created until you call a `create`
-///   method on the result.
+///   It only computes paths; `entries` returns the declared tree without
+///   touching the disk.
 ///
 /// The derive accepts only structs with named fields, and only fields of type
 /// `File`, `Dir` or `Dir<T>` (see "Field types" below).

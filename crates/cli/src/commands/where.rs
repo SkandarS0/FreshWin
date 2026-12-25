@@ -1,13 +1,17 @@
 use crate::cli::Command;
 use crate::commands::RootBranchContext;
+use fwin_fs::{EntryKind, FsError, entry_kind};
 
 /// Arguments of `fwin where`, which takes none.
 #[derive(Debug, clap::Args)]
 pub struct WhereCommandArgs;
 
-/// Why `fwin where` failed. It has no failure cases.
+/// Why `fwin where` failed.
 #[derive(Debug, thiserror::Error)]
-pub enum WhereCommandError {}
+pub enum WhereCommandError {
+    #[error(transparent)]
+    Filesystem(#[from] FsError),
+}
 
 /// Prints the home directory and how it was chosen. Never creates anything.
 impl Command for WhereCommandArgs {
@@ -15,10 +19,15 @@ impl Command for WhereCommandArgs {
     type Error = WhereCommandError;
 
     fn run(&self, ctx: Self::Context<'_>) -> Result<(), Self::Error> {
-        println!("{}", ctx.home.path().display());
+        let initialized = if !ctx.root_args.quiet {
+            Some(entry_kind(ctx.home.layout().config.path())? == Some(EntryKind::File))
+        } else {
+            None
+        };
 
-        if !ctx.root_args.quiet {
-            let initialized = ctx.home.layout().config.path().is_file();
+        println!("{}", ctx.home.path());
+
+        if let Some(initialized) = initialized {
             let note = if initialized {
                 ""
             } else {

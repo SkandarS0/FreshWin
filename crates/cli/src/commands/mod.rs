@@ -3,6 +3,7 @@ use crate::commands::init::{InitCommandArgs, InitCommandError};
 use crate::commands::new::{NewCommandArgs, NewCommandError};
 use crate::commands::r#where::{WhereCommandArgs, WhereCommandError};
 use crate::home::Home;
+use fwin_fs::Fs;
 use std::path::PathBuf;
 
 mod init;
@@ -88,6 +89,7 @@ pub struct RootBranchArgs {
 pub struct RootBranchContext<'a> {
     pub root_args: &'a RootBranchArgs,
     pub home: Home,
+    pub fs: Fs,
 }
 
 /// Dispatches to the chosen command, passing the global options down.

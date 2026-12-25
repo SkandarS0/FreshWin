@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use fwin_fs::FsError;
+
 /// Every variant's message already includes the underlying error, so none of
 /// them expose it through `Error::source()`; that keeps chain-printing
 /// reporters (anyhow, eyre, miette) from showing the same text twice.
@@ -8,10 +10,13 @@ use std::path::{Path, PathBuf};
 #[non_exhaustive]
 pub enum ConfigError {
     #[error("failed to read config: {0}")]
-    Read(std::io::Error),
+    Read(FsError),
 
     #[error("failed to write config: {0}")]
-    Write(std::io::Error),
+    Write(FsError),
+
+    #[error("filesystem transaction failed: {0}")]
+    Transaction(FsError),
 
     /// Invalid TOML, or a `version` that is not a non-negative number.
     #[error("failed to parse config: {0}")]
@@ -44,6 +49,12 @@ pub enum ConfigError {
         path: PathBuf,
         error: Box<ConfigError>,
     },
+}
+
+impl From<FsError> for ConfigError {
+    fn from(error: FsError) -> Self {
+        Self::Transaction(error)
+    }
 }
 
 impl ConfigError {
