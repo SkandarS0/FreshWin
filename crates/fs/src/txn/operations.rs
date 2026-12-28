@@ -514,6 +514,14 @@ impl<'a> Operations<'a> {
         })?;
         self.rename_with_retry(&temp, to, kept_by_link)?;
         temp_guard.disarm();
+        if let Some(times) = times {
+            copy_times(to.as_path(), times)
+                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
+            if self.durable || force_flush {
+                flush_file(to.as_path())
+                    .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
+            }
+        }
         self.prune_staging_folder(&folder)?;
         Ok((
             if destination_exists {
