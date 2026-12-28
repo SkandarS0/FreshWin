@@ -27,11 +27,15 @@ pub(crate) fn undo_with_retry<B: Backend + ?Sized>(
         .collect::<Vec<_>>();
     let mut failures = Vec::new();
     let mut failed_move_targets = Vec::new();
-    for record in records.iter().rev() {
+    for (index, record) in records.iter().enumerate().rev() {
+        let context = UndoContext {
+            later_records: &records[index + 1..],
+            transaction_items: &transaction_items,
+            created_items: &created_items,
+        };
         if let Some(failure) = undo_record(
             record,
-            &transaction_items,
-            &created_items,
+            &context,
             &failed_move_targets,
             !failures.is_empty(),
             backend,
@@ -57,10 +61,15 @@ pub(crate) fn undo<B: Backend + ?Sized>(
     undo_with_retry(records, backend, RetryPolicy::default())
 }
 
+struct UndoContext<'a> {
+    later_records: &'a [JournalRecord],
+    transaction_items: &'a [(&'a AbsPath, crate::sys::FileId)],
+    created_items: &'a [(&'a AbsPath, crate::sys::FileId)],
+}
+
 fn undo_record<B: Backend + ?Sized>(
     record: &JournalRecord,
-    transaction_items: &[(&AbsPath, crate::sys::FileId)],
-    created_items: &[(&AbsPath, crate::sys::FileId)],
+    context: &UndoContext<'_>,
     failed_move_targets: &[AbsPath],
     earlier_failure: bool,
     backend: &B,
@@ -85,10 +94,24 @@ fn undo_record<B: Backend + ?Sized>(
                         })
                 }
             }
-            Ok(Some(_)) => Some(RollbackFailure::new(
-                path,
-                "staging folder identity changed; it was left alone",
-            )),
+            Ok(Some(found)) => {
+                if context.later_records.iter().any(|later| {
+                    matches!(
+                        later,
+                        JournalRecord::Folder {
+                            path: later_path,
+                            id: later_id,
+                        } if path.eq_ignore_case(later_path) && *later_id == found
+                    )
+                }) {
+                    None
+                } else {
+                    Some(RollbackFailure::new(
+                        path,
+                        "staging folder identity changed; it was left alone",
+                    ))
+                }
+            }
             Err(error) => Some(error),
         },
         JournalRecord::Mkdir { path, id } => match item_id(backend, path) {
@@ -121,7 +144,7 @@ fn undo_record<B: Backend + ?Sized>(
             path,
             staged,
             *id,
-            transaction_items,
+            context.transaction_items,
             failed_move_targets,
             backend,
             retry_policy,
@@ -130,7 +153,7 @@ fn undo_record<B: Backend + ?Sized>(
             undo_stage(path, staged, *id, backend, retry_policy)
         }
         JournalRecord::Move { from, to, id } => {
-            undo_move(from, to, *id, created_items, backend, retry_policy)
+            undo_move(from, to, *id, context.created_items, backend, retry_policy)
         }
         JournalRecord::Defer { .. } | JournalRecord::Committing | JournalRecord::Done => None,
     }
@@ -606,6 +629,62 @@ mod tests {
         let failures = undo(std::slice::from_ref(&record), &backend);
         assert_eq!(failures.len(), 1);
         assert_eq!(backend.file_id(&folder)?, Some(replacement_id));
+        Ok(())
+    }
+
+    #[test]
+    fn folder_matching_a_later_record_is_not_reported_but_foreign_identity_is()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = abs(temp.path())?;
+        let backend = SystemBackend;
+
+        let folder = root.join("staging")?;
+        let old_location = root.join("old-staging")?;
+        fs::create_dir(folder.as_path())?;
+        let old_id = id(&folder, &backend)?;
+        backend.rename(&folder, &old_location, false)?;
+        fs::create_dir(folder.as_path())?;
+        let current_id = id(&folder, &backend)?;
+
+        let invalid_mkdir = root.join("not-a-directory")?;
+        write_file(&invalid_mkdir, b"leave in place")?;
+        let invalid_mkdir_id = id(&invalid_mkdir, &backend)?;
+        let records = [
+            JournalRecord::Folder {
+                path: folder.clone(),
+                id: old_id,
+            },
+            JournalRecord::Folder {
+                path: folder.clone(),
+                id: current_id,
+            },
+            JournalRecord::Mkdir {
+                path: invalid_mkdir.clone(),
+                id: invalid_mkdir_id,
+            },
+        ];
+        let failures = undo(&records, &backend);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(backend.file_id(&folder)?, Some(current_id));
+        assert_eq!(fs::read(invalid_mkdir.as_path())?, b"leave in place");
+
+        let foreign_folder = root.join("foreign-staging")?;
+        fs::create_dir(foreign_folder.as_path())?;
+        let foreign_id = id(&foreign_folder, &backend)?;
+        let foreign_records = [
+            JournalRecord::Folder {
+                path: foreign_folder.clone(),
+                id: old_id,
+            },
+            JournalRecord::Folder {
+                path: foreign_folder.clone(),
+                id: current_id,
+            },
+        ];
+        let failures = undo(&foreign_records, &backend);
+        assert!(!failures.is_empty());
+        assert_eq!(backend.file_id(&foreign_folder)?, Some(foreign_id));
         Ok(())
     }
 
