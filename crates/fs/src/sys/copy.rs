@@ -2,7 +2,10 @@ use std::{
     any::Any,
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    os::windows::{fs::MetadataExt, io::AsRawHandle},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::Path,
     ptr::null_mut,
@@ -13,7 +16,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
         COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_READONLY,
-        SetFileAttributesW, SetFileTime,
+        FILE_WRITE_ATTRIBUTES, SetFileAttributesW, SetFileTime,
     },
 };
 
@@ -128,7 +131,11 @@ pub(crate) fn source_times(source: &Path) -> io::Result<FileTimes> {
 pub(crate) fn open_writable(path: &Path) -> io::Result<File> {
     let mut file = None;
     with_readonly_cleared(path, || {
-        file = Some(OpenOptions::new().write(true).open(path)?);
+        file = Some(
+            OpenOptions::new()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .open(path)?,
+        );
         Ok(())
     })?;
     file.ok_or_else(|| io::Error::other("file was not opened"))
@@ -138,7 +145,7 @@ pub(crate) fn set_times(file: &File, times: FileTimes) -> io::Result<()> {
     let creation = filetime(times.creation);
     let access = filetime(times.access);
     let write = filetime(times.write);
-    // SAFETY: The handle is open for writing and each FILETIME lives through the call.
+    // SAFETY: The handle has FILE_WRITE_ATTRIBUTES access and each FILETIME lives through the call.
     let result = unsafe { SetFileTime(file.as_raw_handle() as HANDLE, &creation, &access, &write) };
     if result == 0 {
         Err(io::Error::last_os_error())
@@ -237,9 +244,9 @@ fn set_readonly(path: &Path, readonly: bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{error::Error, fs};
+    use std::{error::Error, fs, process::Command};
 
-    use super::{source_times, verify_content, verify_size};
+    use super::{open_writable, set_times, source_times, verify_content, verify_size};
 
     #[test]
     fn verification_compares_file_data() -> Result<(), Box<dyn Error>> {
@@ -256,6 +263,37 @@ mod tests {
         assert!(verify_content(&source, &same, |_, _| true)?);
         assert!(!verify_content(&source, &different, |_, _| true)?);
         assert!(source_times(&source).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn timestamp_handle_needs_no_write_data_access() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("write-data-denied");
+        fs::write(&path, b"readable file")?;
+
+        let identity = Command::new("whoami").output()?;
+        if !identity.status.success() {
+            return Err(std::io::Error::other("whoami failed to identify the current user").into());
+        }
+        let identity = String::from_utf8_lossy(&identity.stdout).trim().to_owned();
+        let acl = Command::new("icacls")
+            .arg(&path)
+            .arg("/deny")
+            .arg(format!("{identity}:(WD)"))
+            .output()?;
+        if !acl.status.success() {
+            return Err(std::io::Error::other(format!(
+                "icacls failed to deny write data: {}",
+                String::from_utf8_lossy(&acl.stderr)
+            ))
+            .into());
+        }
+        assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+
+        let times = source_times(&path)?;
+        let file = open_writable(&path)?;
+        set_times(&file, times)?;
         Ok(())
     }
 }

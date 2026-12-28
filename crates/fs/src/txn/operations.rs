@@ -514,7 +514,7 @@ impl<'a> Operations<'a> {
         if let Some((times, file)) = &timestamps {
             set_times(file, *times).map_err(|source| transfer_error(Op::Copy, from, to, source))?;
             if self.durable || force_flush {
-                file.sync_all()
+                flush_file(to.as_path())
                     .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
             }
         }
