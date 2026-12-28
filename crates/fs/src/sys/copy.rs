@@ -2,10 +2,7 @@ use std::{
     any::Any,
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
+    os::windows::{fs::MetadataExt, io::AsRawHandle},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::Path,
     ptr::null_mut,
@@ -16,7 +13,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
         COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_READONLY,
-        FILE_WRITE_ATTRIBUTES, SetFileAttributesW, SetFileTime,
+        SetFileAttributesW, SetFileTime,
     },
 };
 
@@ -53,7 +50,7 @@ pub(crate) fn copy_file(
         panic: None,
     };
     let parameters = COPYFILE2_EXTENDED_PARAMETERS {
-        dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
+        dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
         dwCopyFlags: 0,
         pfCancel: null_mut::<i32>(),
         pProgressRoutine: Some(copy_progress),
@@ -128,24 +125,26 @@ pub(crate) fn source_times(source: &Path) -> io::Result<FileTimes> {
     })
 }
 
-pub(crate) fn copy_times(destination: &Path, times: FileTimes) -> io::Result<()> {
-    with_readonly_cleared(destination, || {
-        let file = OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .open(destination)?;
-        let creation = filetime(times.creation);
-        let access = filetime(times.access);
-        let write = filetime(times.write);
-        // SAFETY: The file handle is open for FILE_WRITE_ATTRIBUTES and each FILETIME lives
-        // through the call.
-        let result =
-            unsafe { SetFileTime(file.as_raw_handle() as HANDLE, &creation, &access, &write) };
-        if result == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
-    })
+pub(crate) fn open_writable(path: &Path) -> io::Result<File> {
+    let mut file = None;
+    with_readonly_cleared(path, || {
+        file = Some(OpenOptions::new().write(true).open(path)?);
+        Ok(())
+    })?;
+    file.ok_or_else(|| io::Error::other("file was not opened"))
+}
+
+pub(crate) fn set_times(file: &File, times: FileTimes) -> io::Result<()> {
+    let creation = filetime(times.creation);
+    let access = filetime(times.access);
+    let write = filetime(times.write);
+    // SAFETY: The handle is open for writing and each FILETIME lives through the call.
+    let result = unsafe { SetFileTime(file.as_raw_handle() as HANDLE, &creation, &access, &write) };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn flush_file(path: &Path) -> io::Result<()> {

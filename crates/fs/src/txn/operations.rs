@@ -10,13 +10,14 @@ use super::{
     journal::{Journal, JournalRecord},
     undo, validation,
 };
+use crate::sys::{open_writable, set_times};
 use crate::{
     CancelToken, CopyOptions, Event, Existing, FsError, Observer, Op, Preserve, Progress,
     RetryPolicy, RollbackFailure, Verify, Written,
     read::EntryKind,
     retry::{self, RetryError},
     sys::{
-        FileId, backend::Backend, clear_readonly, copy_security, copy_times, file_size, flush_file,
+        FileId, backend::Backend, clear_readonly, copy_security, file_size, flush_file,
         source_times, verify_content, verify_size,
     },
 };
@@ -401,14 +402,18 @@ impl<'a> Operations<'a> {
                 return Err(FsError::Cancelled);
             }
         }
-        if let Some(times) = times {
-            copy_times(temp.as_path(), times)
-                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
-        }
         if self.durable || force_flush {
             flush_file(temp.as_path())
                 .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
         }
+        let timestamps = match times {
+            Some(times) => Some((
+                times,
+                open_writable(temp.as_path())
+                    .map_err(|source| transfer_error(Op::Copy, from, to, source))?,
+            )),
+            None => None,
+        };
         if options.preserve.security || options.preserve.owner {
             if options.preserve.owner
                 && !matches!(
@@ -494,14 +499,6 @@ impl<'a> Operations<'a> {
                 }
             }
         }
-        if let Some(times) = times {
-            copy_times(temp.as_path(), times)
-                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
-            if self.durable || force_flush {
-                flush_file(temp.as_path())
-                    .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
-            }
-        }
         let temp_id = self.required_id(&temp, Op::Stat)?;
         let kept_by_link = if destination_exists {
             self.preserve_target(to, destination_kind.unwrap_or(EntryKind::File))?
@@ -514,11 +511,10 @@ impl<'a> Operations<'a> {
         })?;
         self.rename_with_retry(&temp, to, kept_by_link)?;
         temp_guard.disarm();
-        if let Some(times) = times {
-            copy_times(to.as_path(), times)
-                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
+        if let Some((times, file)) = &timestamps {
+            set_times(file, *times).map_err(|source| transfer_error(Op::Copy, from, to, source))?;
             if self.durable || force_flush {
-                flush_file(to.as_path())
+                file.sync_all()
                     .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
             }
         }
@@ -1196,7 +1192,7 @@ mod tests {
         );
         assert_eq!(fs::read(target.as_path())?, b"complete");
         for record in operations.records() {
-            if let crate::txn::journal::JournalRecord::Folder { path, .. } = record {
+            if let JournalRecord::Folder { path, .. } = record {
                 assert!(
                     !path.as_path().exists(),
                     "empty staging folder remains: {path}"
