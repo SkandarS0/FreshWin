@@ -7,7 +7,8 @@ mod security;
 mod wide;
 
 pub(crate) use copy::{
-    clear_readonly, copy_times, file_size, flush_file, source_times, verify_content, verify_size,
+    clear_readonly, file_size, flush_file, open_writable, set_times, source_times, verify_content,
+    verify_size,
 };
 pub(crate) use file_id::{FileId, file_id, file_id_following};
 pub(crate) use rename::rename;

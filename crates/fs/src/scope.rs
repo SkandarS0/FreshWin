@@ -92,7 +92,7 @@ pub(crate) fn validate_journal(
                 check(scope, path, false)?;
             }
             JournalRecord::Keep { path, staged, .. } => {
-                check(scope, path, true)?;
+                check(scope, path, false)?;
                 validate_staged_path(path, staged, journal_id, &folders, scope)?;
             }
             JournalRecord::Stage { path, staged, .. } => {
