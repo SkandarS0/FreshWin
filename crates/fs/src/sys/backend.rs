@@ -18,6 +18,7 @@ pub(crate) trait Backend {
     }
     fn file_id(&self, path: &AbsPath) -> io::Result<Option<FileId>>;
     fn file_id_following(&self, path: &AbsPath) -> io::Result<Option<FileId>>;
+    fn is_file_following(&self, path: &AbsPath) -> io::Result<bool>;
     fn entry_kind(&self, path: &AbsPath) -> io::Result<Option<EntryKind>>;
     fn rename(&self, from: &AbsPath, to: &AbsPath, replace: bool) -> io::Result<()>;
     fn remove_file(&self, path: &AbsPath) -> io::Result<()>;
@@ -25,6 +26,13 @@ pub(crate) trait Backend {
     fn remove_dir_all(&self, path: &AbsPath) -> io::Result<()>;
     fn create_dir(&self, path: &AbsPath) -> io::Result<()>;
     fn create_file(&self, path: &AbsPath, contents: &[u8], durable: bool) -> io::Result<()>;
+    fn copy_file(
+        &self,
+        source: &AbsPath,
+        destination: &AbsPath,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> io::Result<()>;
     fn hard_link(&self, source: &AbsPath, target: &AbsPath) -> io::Result<()>;
     fn is_readonly(&self, path: &AbsPath) -> io::Result<bool>;
     fn is_directory_following(&self, path: &AbsPath) -> io::Result<bool>;
@@ -81,6 +89,10 @@ impl Backend for SystemBackend {
         file_id_following(path.as_path())
     }
 
+    fn is_file_following(&self, path: &AbsPath) -> io::Result<bool> {
+        Ok(fs::metadata(path.as_path())?.is_file())
+    }
+
     fn entry_kind(&self, path: &AbsPath) -> io::Result<Option<EntryKind>> {
         match fs::symlink_metadata(path.as_path()) {
             Ok(metadata) => {
@@ -133,6 +145,16 @@ impl Backend for SystemBackend {
             file.sync_all()?;
         }
         Ok(())
+    }
+
+    fn copy_file(
+        &self,
+        source: &AbsPath,
+        destination: &AbsPath,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> io::Result<()> {
+        super::copy::copy_file(source.as_path(), destination.as_path(), cancel, progress)
     }
 
     fn hard_link(&self, source: &AbsPath, target: &AbsPath) -> io::Result<()> {

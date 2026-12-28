@@ -1,4 +1,8 @@
-use std::io;
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use fwin_path::AbsPath;
 
@@ -7,10 +11,14 @@ use super::{
     undo, validation,
 };
 use crate::{
-    CancelToken, Existing, FsError, Op, RetryPolicy, RollbackFailure, Written,
+    CancelToken, CopyOptions, Event, Existing, FsError, Observer, Op, Preserve, Progress,
+    RetryPolicy, RollbackFailure, Verify, Written,
     read::EntryKind,
-    retry::RetryError,
-    sys::{FileId, backend::Backend},
+    retry::{self, RetryError},
+    sys::{
+        FileId, backend::Backend, clear_readonly, copy_security, copy_times, file_size, flush_file,
+        source_times, verify_content, verify_size,
+    },
 };
 
 pub(crate) struct Operations<'a> {
@@ -23,6 +31,7 @@ pub(crate) struct Operations<'a> {
     temp_number: u64,
     retry_policy: RetryPolicy,
     cancel_token: CancelToken,
+    observer: Option<Arc<dyn Observer>>,
 }
 
 impl<'a> Operations<'a> {
@@ -37,6 +46,7 @@ impl<'a> Operations<'a> {
             temp_number: 0,
             retry_policy: RetryPolicy::default(),
             cancel_token: CancelToken::default(),
+            observer: None,
         }
     }
 
@@ -45,10 +55,12 @@ impl<'a> Operations<'a> {
         backend: &'a dyn Backend,
         retry_policy: RetryPolicy,
         cancel_token: CancelToken,
+        observer: Option<Arc<dyn Observer>>,
     ) -> Self {
         let mut operations = Self::new(journal, backend);
         operations.retry_policy = retry_policy;
         operations.cancel_token = cancel_token;
+        operations.observer = observer;
         operations
     }
 
@@ -134,12 +146,21 @@ impl<'a> Operations<'a> {
         })
     }
 
+    pub(crate) fn copy_file(
+        &mut self,
+        from: &AbsPath,
+        to: &AbsPath,
+        options: &CopyOptions,
+    ) -> Result<(Written, u64), FsError> {
+        self.copy_file_inner(from, to, options, false)
+    }
+
     pub(crate) fn rename(
         &mut self,
         from: &AbsPath,
         to: &AbsPath,
         existing: Existing,
-    ) -> Result<Written, FsError> {
+    ) -> Result<(Written, u64), FsError> {
         validation::validate_target(from)?;
         validation::validate_target(to)?;
         self.reject_staging_path(from, true)?;
@@ -190,13 +211,31 @@ impl<'a> Operations<'a> {
                 )
             })?;
         if source_id.volume_serial != parent_id.volume_serial {
-            return Err(invalid(to, "cross-volume rename is not supported"));
+            if source_kind != EntryKind::File {
+                return Err(invalid(
+                    to,
+                    "cross-volume directory or link rename is not supported",
+                ));
+            }
+            let options = CopyOptions {
+                existing,
+                preserve: Preserve::default(),
+                verify: Verify::Content,
+            };
+            let (written, bytes) = self.copy_file_inner(from, to, &options, true)?;
+            if written != Written::Skipped {
+                self.record(JournalRecord::Defer {
+                    path: from.clone(),
+                    id: source_id,
+                })?;
+            }
+            return Ok((written, bytes));
         }
         let destination_exists = destination_kind.is_some();
         let kept_by_link = if destination_exists {
             match existing {
                 Existing::Fail => return Err(FsError::AlreadyExists(to.clone())),
-                Existing::Skip => return Ok(Written::Skipped),
+                Existing::Skip => return Ok((Written::Skipped, 0)),
                 Existing::Replace => {
                     self.preserve_target(to, destination_kind.unwrap_or(EntryKind::File))?
                 }
@@ -213,10 +252,275 @@ impl<'a> Operations<'a> {
         })?;
         self.rename_with_retry(from, to, kept_by_link)?;
         if destination_exists {
-            Ok(Written::Replaced)
+            Ok((Written::Replaced, 0))
         } else {
-            Ok(Written::Created)
+            Ok((Written::Created, 0))
         }
+    }
+
+    fn copy_file_inner(
+        &mut self,
+        from: &AbsPath,
+        to: &AbsPath,
+        options: &CopyOptions,
+        force_flush: bool,
+    ) -> Result<(Written, u64), FsError> {
+        validation::validate_target(from)?;
+        validation::validate_target(to)?;
+        self.reject_staging_path(from, false)?;
+        self.reject_staging_path(to, true)?;
+        if !self
+            .backend
+            .is_file_following(from)
+            .map_err(|source| io_error(Op::Stat, from, source))?
+        {
+            return Err(FsError::NotAFile(from.clone()));
+        }
+        let source_id = self
+            .backend
+            .file_id_following(from)
+            .map_err(|source| io_error(Op::Stat, from, source))?
+            .ok_or_else(|| io_error(Op::Stat, from, io::Error::from(io::ErrorKind::NotFound)))?;
+        if self
+            .backend
+            .file_id_following(to)
+            .map_err(|source| io_error(Op::Stat, to, source))?
+            == Some(source_id)
+        {
+            return Err(invalid(
+                to,
+                "source and destination identify the same filesystem item",
+            ));
+        }
+        let destination_kind = self.entry_kind(to)?;
+        if destination_kind == Some(EntryKind::Dir) {
+            return Err(FsError::NotAFile(to.clone()));
+        }
+        let destination_exists = destination_kind.is_some();
+        if destination_exists {
+            match options.existing {
+                Existing::Fail => return Err(FsError::AlreadyExists(to.clone())),
+                Existing::Skip => return Ok((Written::Skipped, 0)),
+                Existing::Replace => {}
+            }
+        } else {
+            validation::validate_new_name(to)?;
+        }
+        self.ensure_parents(to)?;
+        let parent = validation::parent(to)?;
+        let (folder, temp) = self.next_staging_path(&parent, "copy")?;
+        self.backend
+            .create_file(&temp, &[], false)
+            .map_err(|source| io_error(Op::Create, &temp, source))?;
+        let backend = self.backend;
+        let mut temp_guard = TempFileGuard::new(backend, temp.clone());
+        let total = file_size(from.as_path()).map_err(|source| io_error(Op::Stat, from, source))?;
+        let times = if options.preserve.timestamps {
+            Some(source_times(from.as_path()).map_err(|source| io_error(Op::Stat, from, source))?)
+        } else {
+            None
+        };
+        let cancel_token = self.cancel_token.clone();
+        let observer = self.observer.clone();
+        let retry_policy = self.retry_policy;
+        let mut attempt = 0_u32;
+        let mut last_progress: Option<(Instant, u64)> = None;
+        let transfer = {
+            let mut progress = |done: u64, progress_total: u64| {
+                if total >= 32 * 1024 * 1024 {
+                    let is_final = done >= progress_total;
+                    let should_emit = last_progress.is_none_or(|(at, previous_done)| {
+                        is_final
+                            || (done != previous_done && at.elapsed() >= Duration::from_millis(100))
+                    });
+                    if should_emit
+                        && last_progress.map(|(_, previous_done)| previous_done) != Some(done)
+                    {
+                        if let Some(observer) = &observer {
+                            observer.on_event(&Event::Progress {
+                                path: to,
+                                progress: Progress::Bytes {
+                                    done: done.min(progress_total),
+                                    total: progress_total,
+                                },
+                            });
+                        }
+                        last_progress = Some((Instant::now(), done));
+                    }
+                }
+                !cancel_token.is_cancelled()
+            };
+            retry::run_with_callback(
+                retry_policy,
+                Some(&cancel_token),
+                false,
+                |next_attempt| {
+                    if let Some(observer) = &observer {
+                        observer.on_event(&Event::Retrying {
+                            path: to,
+                            attempt: next_attempt,
+                        });
+                    }
+                },
+                || {
+                    if attempt > 0 {
+                        clear_readonly(temp.as_path())?;
+                        backend.remove_file(&temp)?;
+                        backend.create_file(&temp, &[], false)?;
+                    }
+                    attempt = attempt.saturating_add(1);
+                    backend.copy_file(from, &temp, &cancel_token, &mut progress)
+                },
+            )
+        };
+        match transfer {
+            Ok(()) => {}
+            Err(RetryError::Cancelled) => return Err(FsError::Cancelled),
+            Err(RetryError::Io(_)) if self.cancel_token.is_cancelled() => {
+                return Err(FsError::Cancelled);
+            }
+            Err(RetryError::Io(source)) => {
+                return Err(transfer_error(Op::Copy, from, to, source));
+            }
+        }
+        if self.cancel_token.is_cancelled() {
+            return Err(FsError::Cancelled);
+        }
+        if total >= 32 * 1024 * 1024
+            && last_progress.map(|(_, previous_done)| previous_done) != Some(total)
+        {
+            if let Some(observer) = &self.observer {
+                observer.on_event(&Event::Progress {
+                    path: to,
+                    progress: Progress::Bytes { done: total, total },
+                });
+            }
+            if self.cancel_token.is_cancelled() {
+                return Err(FsError::Cancelled);
+            }
+        }
+        if let Some(times) = times {
+            copy_times(temp.as_path(), times)
+                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
+        }
+        if self.durable || force_flush {
+            flush_file(temp.as_path())
+                .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
+        }
+        if options.preserve.security || options.preserve.owner {
+            if options.preserve.owner
+                && !matches!(
+                    fwin_win32::enable_privilege(fwin_win32::Privilege::Restore),
+                    Ok(true)
+                )
+            {
+                return Err(FsError::PrivilegeRequired {
+                    privilege: "SeRestorePrivilege",
+                });
+            }
+            copy_security(from.as_path(), temp.as_path(), options.preserve.owner)
+                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
+        }
+        match options.verify {
+            Verify::None => {}
+            Verify::Size => {
+                if !verify_size(from.as_path(), temp.as_path())
+                    .map_err(|source| io_error(Op::Verify, to, source))?
+                {
+                    return Err(FsError::VerifyFailed {
+                        path: to.clone(),
+                        reason: "source and destination sizes differ",
+                    });
+                }
+            }
+            Verify::Content => {
+                let mut last_verify_progress: Option<(Instant, u64)> = None;
+                let mut progress = |done: u64, progress_total: u64| {
+                    let is_final = done >= progress_total;
+                    let should_emit = last_verify_progress.is_none_or(|(at, previous_done)| {
+                        is_final
+                            || (done != previous_done && at.elapsed() >= Duration::from_millis(100))
+                    });
+                    if should_emit
+                        && last_verify_progress.map(|(_, previous_done)| previous_done)
+                            != Some(done)
+                    {
+                        if let Some(observer) = &self.observer {
+                            observer.on_event(&Event::Progress {
+                                path: to,
+                                progress: Progress::Verifying {
+                                    done: done.min(progress_total),
+                                    total: progress_total,
+                                },
+                            });
+                        }
+                        last_verify_progress = Some((Instant::now(), done));
+                    }
+                    !self.cancel_token.is_cancelled()
+                };
+                let matches = verify_content(from.as_path(), temp.as_path(), &mut progress)
+                    .map_err(|source| {
+                        if self.cancel_token.is_cancelled() {
+                            FsError::Cancelled
+                        } else {
+                            io_error(Op::Verify, to, source)
+                        }
+                    })?;
+                if !matches {
+                    return Err(FsError::VerifyFailed {
+                        path: to.clone(),
+                        reason: "source and destination contents differ",
+                    });
+                }
+                let verify_total = file_size(from.as_path())
+                    .map_err(|source| io_error(Op::Verify, from, source))?;
+                if last_verify_progress.map(|(_, previous_done)| previous_done)
+                    != Some(verify_total)
+                {
+                    if let Some(observer) = &self.observer {
+                        observer.on_event(&Event::Progress {
+                            path: to,
+                            progress: Progress::Verifying {
+                                done: verify_total,
+                                total: verify_total,
+                            },
+                        });
+                    }
+                    if self.cancel_token.is_cancelled() {
+                        return Err(FsError::Cancelled);
+                    }
+                }
+            }
+        }
+        if let Some(times) = times {
+            copy_times(temp.as_path(), times)
+                .map_err(|source| transfer_error(Op::Copy, from, to, source))?;
+            if self.durable || force_flush {
+                flush_file(temp.as_path())
+                    .map_err(|source| transfer_error(Op::Flush, from, to, source))?;
+            }
+        }
+        let temp_id = self.required_id(&temp, Op::Stat)?;
+        let kept_by_link = if destination_exists {
+            self.preserve_target(to, destination_kind.unwrap_or(EntryKind::File))?
+        } else {
+            false
+        };
+        self.record(JournalRecord::Create {
+            path: to.clone(),
+            id: temp_id,
+        })?;
+        self.rename_with_retry(&temp, to, kept_by_link)?;
+        temp_guard.disarm();
+        self.prune_staging_folder(&folder)?;
+        Ok((
+            if destination_exists {
+                Written::Replaced
+            } else {
+                Written::Created
+            },
+            total,
+        ))
     }
 
     pub(crate) fn remove_file(&mut self, path: &AbsPath) -> Result<bool, FsError> {
@@ -551,12 +855,13 @@ impl<'a> Operations<'a> {
         to: &AbsPath,
         replace: bool,
     ) -> Result<(), FsError> {
-        match self.backend.rename_with_retry(
-            from,
-            to,
-            replace,
+        let observer = self.observer.clone();
+        match retry::run_with_callback(
             self.retry_policy,
             Some(&self.cancel_token),
+            false,
+            |attempt| notify_retry(&observer, to, attempt),
+            || self.backend.rename(from, to, replace),
         ) {
             Ok(()) => Ok(()),
             Err(RetryError::Cancelled) => Err(FsError::Cancelled),
@@ -565,13 +870,52 @@ impl<'a> Operations<'a> {
     }
 
     fn remove_empty_dir(&self, path: &AbsPath) -> Result<(), FsError> {
-        match self
-            .backend
-            .remove_dir_with_retry(path, self.retry_policy, Some(&self.cancel_token))
-        {
+        let observer = self.observer.clone();
+        match retry::run_with_callback(
+            self.retry_policy,
+            Some(&self.cancel_token),
+            true,
+            |attempt| notify_retry(&observer, path, attempt),
+            || self.backend.remove_dir(path),
+        ) {
             Ok(()) => Ok(()),
             Err(RetryError::Cancelled) => Err(FsError::Cancelled),
             Err(RetryError::Io(source)) => Err(io_error(Op::Remove, path, source)),
+        }
+    }
+}
+
+fn notify_retry(observer: &Option<Arc<dyn Observer>>, path: &AbsPath, attempt: u32) {
+    if let Some(observer) = observer {
+        observer.on_event(&Event::Retrying { path, attempt });
+    }
+}
+
+struct TempFileGuard<'a> {
+    backend: &'a dyn Backend,
+    path: AbsPath,
+    active: bool,
+}
+
+impl<'a> TempFileGuard<'a> {
+    fn new(backend: &'a dyn Backend, path: AbsPath) -> Self {
+        Self {
+            backend,
+            path,
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TempFileGuard<'_> {
+    fn drop(&mut self) {
+        if self.active && !self.backend.crash_requested() {
+            let _ = clear_readonly(self.path.as_path());
+            let _ = self.backend.remove_file(&self.path);
         }
     }
 }
@@ -608,12 +952,20 @@ fn transfer_error(op: Op, from: &AbsPath, to: &AbsPath, source: io::Error) -> Fs
 
 #[cfg(test)]
 mod tests {
-    use std::{error::Error, fs, path::Path};
+    use std::{error::Error, fs, io, path::Path};
 
     use fwin_path::AbsPath;
 
     use super::{Existing, Operations, Written};
-    use crate::{sys::backend::SystemBackend, txn::journal::Journal};
+    use crate::{
+        CancelToken, RetryPolicy,
+        read::EntryKind,
+        sys::{
+            FileId,
+            backend::{Backend, SystemBackend},
+        },
+        txn::journal::{Journal, JournalRecord},
+    };
 
     fn abs(path: &Path) -> Result<AbsPath, fwin_path::PathError> {
         AbsPath::new(path)
@@ -621,7 +973,7 @@ mod tests {
 
     fn operations<'a>(
         root: &AbsPath,
-        backend: &'a SystemBackend,
+        backend: &'a dyn Backend,
     ) -> Result<Operations<'a>, Box<dyn Error>> {
         let journal_dir = root.join("journals")?;
         fs::create_dir(journal_dir.as_path())?;
@@ -631,6 +983,164 @@ mod tests {
             crate::sys::fault::FaultInjector::default(),
         )?;
         Ok(Operations::new(journal, backend))
+    }
+
+    struct CrossVolumeBackend {
+        system: SystemBackend,
+        source: AbsPath,
+        destination_parent: AbsPath,
+    }
+
+    impl CrossVolumeBackend {
+        fn volume_id(id: FileId, volume_serial: u64) -> FileId {
+            FileId {
+                volume_serial,
+                identifier: id.identifier,
+            }
+        }
+    }
+
+    impl Backend for CrossVolumeBackend {
+        fn file_id(&self, path: &AbsPath) -> io::Result<Option<FileId>> {
+            let id = self.system.file_id(path)?;
+            Ok(if path.eq_ignore_case(&self.source) {
+                id.map(|id| Self::volume_id(id, 1))
+            } else {
+                id
+            })
+        }
+
+        fn file_id_following(&self, path: &AbsPath) -> io::Result<Option<FileId>> {
+            let id = self.system.file_id_following(path)?;
+            Ok(if path.eq_ignore_case(&self.source) {
+                id.map(|id| Self::volume_id(id, 1))
+            } else if path.eq_ignore_case(&self.destination_parent) {
+                id.map(|id| Self::volume_id(id, 2))
+            } else {
+                id
+            })
+        }
+
+        fn is_file_following(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_file_following(path)
+        }
+
+        fn entry_kind(&self, path: &AbsPath) -> io::Result<Option<EntryKind>> {
+            self.system.entry_kind(path)
+        }
+
+        fn rename(&self, from: &AbsPath, to: &AbsPath, replace: bool) -> io::Result<()> {
+            self.system.rename(from, to, replace)
+        }
+
+        fn remove_file(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_file(path)
+        }
+
+        fn remove_dir(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_dir(path)
+        }
+
+        fn remove_dir_all(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.remove_dir_all(path)
+        }
+
+        fn create_dir(&self, path: &AbsPath) -> io::Result<()> {
+            self.system.create_dir(path)
+        }
+
+        fn create_file(&self, path: &AbsPath, contents: &[u8], durable: bool) -> io::Result<()> {
+            self.system.create_file(path, contents, durable)
+        }
+
+        fn copy_file(
+            &self,
+            source: &AbsPath,
+            destination: &AbsPath,
+            cancel: &CancelToken,
+            progress: &mut dyn FnMut(u64, u64) -> bool,
+        ) -> io::Result<()> {
+            self.system.copy_file(source, destination, cancel, progress)
+        }
+
+        fn hard_link(&self, source: &AbsPath, target: &AbsPath) -> io::Result<()> {
+            self.system.hard_link(source, target)
+        }
+
+        fn is_readonly(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_readonly(path)
+        }
+
+        fn is_directory_following(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_directory_following(path)
+        }
+
+        fn is_directory_empty(&self, path: &AbsPath) -> io::Result<bool> {
+            self.system.is_directory_empty(path)
+        }
+    }
+
+    fn cross_volume_backend(source: AbsPath, destination_parent: AbsPath) -> CrossVolumeBackend {
+        CrossVolumeBackend {
+            system: SystemBackend,
+            source,
+            destination_parent,
+        }
+    }
+
+    #[test]
+    fn cross_volume_file_rename_defers_source_removal_until_commit() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = abs(temp.path())?;
+        let source = root.join("source.bin")?;
+        let destination_parent = root.join("destination")?;
+        fs::create_dir(destination_parent.as_path())?;
+        let destination = destination_parent.join("copy.bin")?;
+        fs::write(source.as_path(), b"copied and verified")?;
+        let backend = cross_volume_backend(source.clone(), destination_parent);
+        let mut operations = operations(&root, &backend)?;
+
+        let (written, bytes) = operations.rename(&source, &destination, Existing::Fail)?;
+        assert_eq!(written, Written::Created);
+        assert_eq!(bytes, b"copied and verified".len() as u64);
+        assert!(source.as_path().exists());
+        assert_eq!(fs::read(destination.as_path())?, b"copied and verified");
+        assert!(
+            operations.records().iter().any(
+                |record| matches!(record, JournalRecord::Defer { path, .. } if path == &source)
+            )
+        );
+
+        let records = operations.records().to_vec();
+        operations.close();
+        let failures = crate::txn::recover::roll_forward(&records, &backend, RetryPolicy::NONE);
+        assert!(failures.is_empty(), "commit failures: {failures:?}");
+        assert!(!source.as_path().exists());
+        assert_eq!(fs::read(destination.as_path())?, b"copied and verified");
+        Ok(())
+    }
+
+    #[test]
+    fn cross_volume_file_rename_rollback_keeps_source_and_removes_copy()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = abs(temp.path())?;
+        let source = root.join("source.bin")?;
+        let destination_parent = root.join("destination")?;
+        fs::create_dir(destination_parent.as_path())?;
+        let destination = destination_parent.join("copy.bin")?;
+        fs::write(source.as_path(), b"rollback copy")?;
+        let backend = cross_volume_backend(source.clone(), destination_parent);
+        let mut operations = operations(&root, &backend)?;
+
+        operations.rename(&source, &destination, Existing::Fail)?;
+        let records = operations.records().to_vec();
+        operations.close();
+        let failures = crate::txn::undo::undo(&records, &backend);
+        assert!(failures.is_empty(), "rollback failures: {failures:?}");
+        assert!(source.as_path().exists());
+        assert!(!destination.as_path().exists());
+        Ok(())
     }
 
     #[test]
@@ -704,12 +1214,12 @@ mod tests {
         let mut operations = operations(&root, &backend)?;
         assert_eq!(
             operations.rename(&source, &target, Existing::Skip)?,
-            Written::Skipped
+            (Written::Skipped, 0)
         );
         assert!(source.as_path().exists());
         assert_eq!(
             operations.rename(&source, &target, Existing::Replace)?,
-            Written::Replaced
+            (Written::Replaced, 0)
         );
         assert!(!source.as_path().exists());
         assert_eq!(fs::read(target.as_path())?, b"source");

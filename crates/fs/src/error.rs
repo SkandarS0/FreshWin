@@ -14,6 +14,10 @@ pub enum Op {
     Write,
     /// Flush journal or file data.
     Flush,
+    /// Copy file data or metadata.
+    Copy,
+    /// Verify copied file data.
+    Verify,
     /// Create a file or directory.
     Create,
     /// Rename an item.
@@ -29,6 +33,8 @@ impl std::fmt::Display for Op {
             Self::Stat => "stat",
             Self::Write => "write",
             Self::Flush => "flush",
+            Self::Copy => "copy",
+            Self::Verify => "verify",
             Self::Create => "create",
             Self::Rename => "rename",
             Self::Remove => "remove",
@@ -129,6 +135,20 @@ pub enum FsError {
     /// The transaction has already failed.
     #[error("the transaction has already been aborted")]
     Aborted,
+    /// The copied data did not match the source.
+    #[error("verification failed for {path}: {reason}")]
+    VerifyFailed {
+        /// The destination path that failed verification.
+        path: AbsPath,
+        /// Why verification failed.
+        reason: &'static str,
+    },
+    /// A required Windows privilege is not available.
+    #[error("the {privilege} privilege is required")]
+    PrivilegeRequired {
+        /// The name of the required privilege.
+        privilege: &'static str,
+    },
     /// A test hook simulated process termination.
     #[doc(hidden)]
     #[error("simulated process crash")]

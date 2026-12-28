@@ -48,17 +48,31 @@ pub(crate) fn run<T>(
     policy: RetryPolicy,
     cancel: Option<&CancelToken>,
     directory_removal: bool,
+    operation: impl FnMut() -> io::Result<T>,
+) -> Result<T, RetryError> {
+    run_with_callback(policy, cancel, directory_removal, |_| {}, operation)
+}
+
+pub(crate) fn run_with_callback<T>(
+    policy: RetryPolicy,
+    cancel: Option<&CancelToken>,
+    directory_removal: bool,
+    mut on_retry: impl FnMut(u32),
     mut operation: impl FnMut() -> io::Result<T>,
 ) -> Result<T, RetryError> {
     let attempts = policy.attempts.max(1);
     let mut delay = policy.initial_delay.min(policy.max_delay);
     for attempt in 0..attempts {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(RetryError::Cancelled);
+        }
         match operation() {
             Ok(value) => return Ok(value),
             Err(error) if attempt + 1 < attempts && retryable(&error, directory_removal) => {
                 if cancel.is_some_and(CancelToken::is_cancelled) {
                     return Err(RetryError::Cancelled);
                 }
+                on_retry(attempt.saturating_add(2));
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
