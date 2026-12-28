@@ -8,7 +8,8 @@ use std::{
 use fwin_path::AbsPath;
 
 use crate::{
-    CancelToken, FsError, RetryPolicy, RollbackFailure,
+    CancelToken, CopyOptions, Event, FsError, Observer, RetryPolicy, RollbackFailure, SkipReason,
+    Skipped,
     dry_run::DryRun,
     read::{self, EntryKind},
     scope,
@@ -75,6 +76,13 @@ pub enum Change {
     CreateDir(AbsPath),
     /// A file was written.
     Write(AbsPath),
+    /// A file was copied.
+    Copy {
+        /// Source file path.
+        from: AbsPath,
+        /// Destination file path.
+        to: AbsPath,
+    },
     /// An item was renamed.
     Rename {
         /// Original item path.
@@ -91,6 +99,7 @@ impl fmt::Display for Change {
         match self {
             Self::CreateDir(path) => write!(formatter, "create directory {path}"),
             Self::Write(path) => write!(formatter, "write {path}"),
+            Self::Copy { from, to } => write!(formatter, "copy {from} to {to}"),
             Self::Rename { from, to } => write!(formatter, "rename {from} to {to}"),
             Self::Remove(path) => write!(formatter, "remove {path}"),
         }
@@ -106,6 +115,8 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// Number of bytes written.
     pub bytes: u64,
+    /// Items skipped by the transaction.
+    pub skipped: Vec<Skipped>,
     /// Paths that could not be removed during commit cleanup.
     pub leftovers: Vec<AbsPath>,
 }
@@ -124,7 +135,7 @@ pub struct RecoveryReport {
 }
 
 /// A filesystem configured to use a journal directory.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Fs {
     journal_dir: AbsPath,
     durability: Durability,
@@ -134,6 +145,20 @@ pub struct Fs {
     dry_run: bool,
     cancel_token: CancelToken,
     retry_policy: RetryPolicy,
+    observer: Option<std::sync::Arc<dyn Observer>>,
+}
+
+impl fmt::Debug for Fs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Fs")
+            .field("journal_dir", &self.journal_dir)
+            .field("durability", &self.durability)
+            .field("scope", &self.scope)
+            .field("dry_run", &self.dry_run)
+            .field("retry_policy", &self.retry_policy)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Fs {
@@ -152,6 +177,7 @@ impl Fs {
             dry_run: false,
             cancel_token: CancelToken::default(),
             retry_policy: RetryPolicy::default(),
+            observer: None,
         })
     }
 
@@ -192,9 +218,15 @@ impl Fs {
         self
     }
 
-    /// Sets the retry policy for transient rename and removal failures.
+    /// Sets the retry policy for transient copy, rename, and removal failures.
     pub fn retry_policy(mut self, policy: RetryPolicy) -> Self {
         self.retry_policy = policy;
+        self
+    }
+
+    /// Sets the observer that receives transaction events.
+    pub fn on_event(mut self, observer: impl Observer + 'static) -> Self {
+        self.observer = Some(std::sync::Arc::new(observer));
         self
     }
 
@@ -220,6 +252,8 @@ impl Fs {
                 scope: self.scope.clone(),
                 cancel_token: self.cancel_token.clone(),
                 retry_policy: self.retry_policy,
+                observer: self.observer.clone(),
+                skipped: RefCell::new(Vec::new()),
             });
         }
         let mut created_dirs = recover::ensure_directory(&self.journal_dir)?;
@@ -291,6 +325,7 @@ impl Fs {
                 &self.backend,
                 self.retry_policy,
                 self.cancel_token.clone(),
+                self.observer.clone(),
             ))),
             lock: RefCell::new(Some(lock)),
             backend: &self.backend,
@@ -302,6 +337,8 @@ impl Fs {
             scope: self.scope.clone(),
             cancel_token: self.cancel_token.clone(),
             retry_policy: self.retry_policy,
+            observer: self.observer.clone(),
+            skipped: RefCell::new(Vec::new()),
         })
     }
 
@@ -372,6 +409,8 @@ pub struct Transaction<'a> {
     scope: Option<AbsPath>,
     cancel_token: CancelToken,
     retry_policy: RetryPolicy,
+    observer: Option<std::sync::Arc<dyn Observer>>,
+    skipped: RefCell<Vec<Skipped>>,
 }
 
 enum TransactionState<'a> {
@@ -408,13 +447,27 @@ impl TransactionState<'_> {
         }
     }
 
+    fn copy_file(
+        &mut self,
+        from: &AbsPath,
+        to: &AbsPath,
+        options: &CopyOptions,
+        backend: &dyn Backend,
+    ) -> Result<(Written, u64), FsError> {
+        match self {
+            Self::Real(operations) => operations.copy_file(from, to, options),
+            Self::Preview(dry_run) => dry_run.copy_file(from, to, options, backend),
+            Self::Done => Err(FsError::Aborted),
+        }
+    }
+
     fn rename(
         &mut self,
         from: &AbsPath,
         to: &AbsPath,
         existing: Existing,
         backend: &dyn Backend,
-    ) -> Result<Written, FsError> {
+    ) -> Result<(Written, u64), FsError> {
         match self {
             Self::Real(operations) => operations.rename(from, to, existing),
             Self::Preview(dry_run) => dry_run.rename(from, to, existing, backend),
@@ -497,6 +550,12 @@ impl Transaction<'_> {
                 .state
                 .get_mut()
                 .write(&path, contents, existing)?;
+            if written == Written::Skipped {
+                transaction.add_skipped(Skipped {
+                    path: path.clone(),
+                    reason: SkipReason::Existing,
+                });
+            }
             let change = (written != Written::Skipped).then(|| {
                 transaction.bytes.set(
                     transaction
@@ -506,6 +565,45 @@ impl Transaction<'_> {
                 );
                 Change::Write(path)
             });
+            Ok((written, change))
+        })
+    }
+
+    /// Copies a file through a transaction, applying metadata and verification options.
+    pub fn copy_file(
+        &mut self,
+        from: impl AsRef<Path>,
+        to: impl AsRef<Path>,
+        options: &CopyOptions,
+    ) -> Result<Written, FsError> {
+        self.mutate(|transaction| {
+            let from = AbsPath::new(from).map_err(FsError::Path)?;
+            let to = AbsPath::new(to).map_err(FsError::Path)?;
+            transaction.check_path(&from, true)?;
+            transaction.check_path(&to, true)?;
+            if transaction.is_scope_root(&to, true)? {
+                return Err(FsError::Invalid {
+                    path: to,
+                    reason: "the scope root cannot be replaced".to_owned(),
+                });
+            }
+            let (written, bytes) =
+                transaction
+                    .state
+                    .get_mut()
+                    .copy_file(&from, &to, options, transaction.backend)?;
+            if written == Written::Skipped {
+                transaction.add_skipped(Skipped {
+                    path: to.clone(),
+                    reason: SkipReason::Existing,
+                });
+            }
+            if written != Written::Skipped {
+                transaction
+                    .bytes
+                    .set(transaction.bytes.get().saturating_add(bytes));
+            }
+            let change = (written != Written::Skipped).then_some(Change::Copy { from, to });
             Ok((written, change))
         })
     }
@@ -528,11 +626,21 @@ impl Transaction<'_> {
                     reason: "the scope root cannot be renamed".to_owned(),
                 });
             }
-            let written =
+            let (written, bytes) =
                 transaction
                     .state
                     .get_mut()
                     .rename(&from, &to, existing, transaction.backend)?;
+            if written == Written::Skipped {
+                transaction.add_skipped(Skipped {
+                    path: to.clone(),
+                    reason: SkipReason::Existing,
+                });
+            } else {
+                transaction
+                    .bytes
+                    .set(transaction.bytes.get().saturating_add(bytes));
+            }
             let change = (written != Written::Skipped).then_some(Change::Rename { from, to });
             Ok((written, change))
         })
@@ -579,6 +687,19 @@ impl Transaction<'_> {
         }
     }
 
+    fn add_skipped(&self, skipped: Skipped) {
+        self.skipped.borrow_mut().push(skipped.clone());
+        if let Some(observer) = &self.observer {
+            observer.on_event(&Event::Skipped(&skipped));
+        }
+    }
+
+    fn emit(&self, event: &Event<'_>) {
+        if let Some(observer) = &self.observer {
+            observer.on_event(event);
+        }
+    }
+
     /// Commits the transaction and returns its report.
     pub fn commit(mut self) -> Result<Report, FsError> {
         self.check_start()?;
@@ -588,6 +709,7 @@ impl Transaction<'_> {
                     dry_run: true,
                     changes: std::mem::take(&mut *self.changes.borrow_mut()),
                     bytes: self.bytes.get(),
+                    skipped: std::mem::take(&mut *self.skipped.borrow_mut()),
                     ..Report::default()
                 });
             }
@@ -613,6 +735,7 @@ impl Transaction<'_> {
         let mut report = Report {
             changes: std::mem::take(&mut *self.changes.borrow_mut()),
             bytes: self.bytes.get(),
+            skipped: std::mem::take(&mut *self.skipped.borrow_mut()),
             ..Report::default()
         };
         report
@@ -679,10 +802,15 @@ impl Transaction<'_> {
         let state = std::mem::replace(&mut *self.state.borrow_mut(), TransactionState::Done);
         let operations = match state {
             TransactionState::Real(operations) => operations,
-            TransactionState::Preview(_) => return cause.map_or(Ok(()), Err),
+            TransactionState::Preview(_) => {
+                self.emit(&Event::RollingBack);
+                self.emit(&Event::RolledBack { failed: 0 });
+                return cause.map_or(Ok(()), Err);
+            }
             TransactionState::Done => return Err(FsError::Aborted),
         };
         let journal = operations.journal_path().clone();
+        self.emit(&Event::RollingBack);
         let mut failures = operations.undo();
         if self.faults.crashed() {
             let _ = operations.close();
@@ -698,6 +826,9 @@ impl Transaction<'_> {
                 format!("could not remove rolled-back journal: {error}"),
             ));
         }
+        self.emit(&Event::RolledBack {
+            failed: failures.len(),
+        });
         self.release_lock(true);
         if failures.is_empty() {
             return match cause {

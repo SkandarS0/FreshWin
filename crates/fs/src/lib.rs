@@ -7,6 +7,7 @@
 compile_error!("fwin-fs only supports Windows");
 
 mod cancel;
+mod copy;
 mod dry_run;
 mod error;
 mod fs;
@@ -18,6 +19,7 @@ mod sys;
 pub(crate) mod txn;
 
 pub use cancel::CancelToken;
+pub use copy::{CopyOptions, Event, Observer, Preserve, Progress, SkipReason, Skipped, Verify};
 pub use error::{FsError, Op, RollbackFailure};
 pub use fs::{
     Change, Durability, Existing, Fs, RecoveryReport, Report, Transaction, TransactionError,

@@ -13,6 +13,8 @@ const INJECTED_CRASH: i32 = 0x7fff_fffc;
 pub enum FaultOperation {
     /// Creating or writing a staged file.
     Write,
+    /// Copying file contents.
+    Copy,
     /// Renaming a filesystem item.
     Rename,
     /// Removing a file or link.
@@ -190,6 +192,10 @@ impl Backend for FaultBackend {
         self.system.file_id_following(path)
     }
 
+    fn is_file_following(&self, path: &fwin_path::AbsPath) -> std::io::Result<bool> {
+        self.system.is_file_following(path)
+    }
+
     fn entry_kind(&self, path: &fwin_path::AbsPath) -> std::io::Result<Option<crate::EntryKind>> {
         self.system.entry_kind(path)
     }
@@ -231,6 +237,18 @@ impl Backend for FaultBackend {
     ) -> std::io::Result<()> {
         self.mutate(FaultOperation::Write, || {
             self.system.create_file(path, contents, durable)
+        })
+    }
+
+    fn copy_file(
+        &self,
+        source: &fwin_path::AbsPath,
+        destination: &fwin_path::AbsPath,
+        cancel: &crate::CancelToken,
+        progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> std::io::Result<()> {
+        self.mutate(FaultOperation::Copy, || {
+            self.system.copy_file(source, destination, cancel, progress)
         })
     }
 
