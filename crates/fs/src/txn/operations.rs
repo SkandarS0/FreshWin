@@ -108,31 +108,33 @@ impl<'a> Operations<'a> {
     ) -> Result<Written, FsError> {
         validation::validate_target(path)?;
         self.reject_staging_path(path, false)?;
-        self.ensure_parents(path)?;
         let target_kind = self.entry_kind(path)?;
         if target_kind == Some(EntryKind::Dir) {
             return Err(FsError::NotAFile(path.clone()));
         }
         let is_existing = target_kind.is_some();
-        let kept_by_link = if is_existing {
+        if is_existing {
             match existing {
                 Existing::Fail => return Err(FsError::AlreadyExists(path.clone())),
                 Existing::Skip => return Ok(Written::Skipped),
-                Existing::Replace => {
-                    self.preserve_target(path, target_kind.unwrap_or(EntryKind::File))?
-                }
+                Existing::Replace => {}
             }
         } else {
             validation::validate_new_name(path)?;
-            false
-        };
+        }
 
+        self.ensure_parents(path)?;
         let parent = validation::parent(path)?;
         let (folder, temp) = self.next_staging_path(&parent, "tmp")?;
         self.backend
             .create_file(&temp, contents, self.durable)
             .map_err(|source| io_error(Op::Create, &temp, source))?;
         let id = self.required_id(&temp, Op::Stat)?;
+        let kept_by_link = if is_existing {
+            self.preserve_target(path, target_kind.unwrap_or(EntryKind::File))?
+        } else {
+            false
+        };
         self.record(JournalRecord::Create {
             path: path.clone(),
             id,

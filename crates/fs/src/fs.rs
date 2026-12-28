@@ -545,7 +545,7 @@ impl Transaction<'_> {
         let contents = contents.as_ref();
         self.mutate(|transaction| {
             let path = AbsPath::new(path).map_err(FsError::Path)?;
-            transaction.check_path(&path, true)?;
+            transaction.check_path(&path, false)?;
             let written = transaction
                 .state
                 .get_mut()
@@ -580,8 +580,8 @@ impl Transaction<'_> {
             let from = AbsPath::new(from).map_err(FsError::Path)?;
             let to = AbsPath::new(to).map_err(FsError::Path)?;
             transaction.check_path(&from, true)?;
-            transaction.check_path(&to, true)?;
-            if transaction.is_scope_root(&to, true)? {
+            transaction.check_path(&to, false)?;
+            if transaction.is_scope_root(&to, false)? {
                 return Err(FsError::Invalid {
                     path: to,
                     reason: "the scope root cannot be replaced".to_owned(),
@@ -619,8 +619,8 @@ impl Transaction<'_> {
             let from = AbsPath::new(from).map_err(FsError::Path)?;
             let to = AbsPath::new(to).map_err(FsError::Path)?;
             transaction.check_path(&from, false)?;
-            transaction.check_path(&to, true)?;
-            if transaction.is_scope_root(&from, false)? || transaction.is_scope_root(&to, true)? {
+            transaction.check_path(&to, false)?;
+            if transaction.is_scope_root(&from, false)? || transaction.is_scope_root(&to, false)? {
                 return Err(FsError::Invalid {
                     path: from,
                     reason: "the scope root cannot be renamed".to_owned(),
@@ -928,7 +928,7 @@ mod tests {
     #[cfg(feature = "test-hooks")]
     use crate::test_hooks::{Fault, FaultAction, FaultOperation, FaultStage};
     use crate::{
-        CancelToken, FsError,
+        CancelToken, CopyOptions, FsError, Preserve, Verify,
         sys::backend::SystemBackend,
         txn::{
             journal::{Journal, JournalRecord},
@@ -940,6 +940,113 @@ mod tests {
 
     fn fs_handle(root: &Path) -> Result<Fs, FsError> {
         Fs::new(root.join("journals"))
+    }
+
+    #[derive(Clone, Copy)]
+    enum DestinationOperation {
+        Write,
+        Copy,
+        Rename,
+    }
+
+    fn copy_options(existing: Existing) -> CopyOptions {
+        CopyOptions {
+            existing,
+            preserve: Preserve::default(),
+            verify: Verify::None,
+        }
+    }
+
+    fn assert_no_staging_items(path: &Path) -> Result<(), Box<dyn Error>> {
+        for entry in fs::read_dir(path)? {
+            let name = entry?.file_name();
+            assert!(!name.to_string_lossy().starts_with(".fwin-"));
+        }
+        Ok(())
+    }
+
+    fn scoped_outside_link_destination(
+        operation: DestinationOperation,
+    ) -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let scope_root = temp.path().join("scope");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&scope_root)?;
+        fs::create_dir(&outside)?;
+        let target = scope_root.join("target.txt");
+        let source = scope_root.join("source.txt");
+        let link = outside.join("link.txt");
+        fs::write(&target, b"original target")?;
+        fs::write(&source, b"source contents")?;
+        if let Err(error) = std::os::windows::fs::symlink_file(&target, &link) {
+            eprintln!("skipping scoped destination symlink test: {error}");
+            return Ok(());
+        }
+
+        let handle = Fs::new(temp.path().join("journals"))?
+            .durability(Durability::Fast)
+            .scoped(&scope_root)?;
+        let mut transaction = handle.begin()?;
+        let result = match operation {
+            DestinationOperation::Write => transaction
+                .write(&link, b"replacement", Existing::Replace)
+                .map(|_| ()),
+            DestinationOperation::Copy => transaction
+                .copy_file(&source, &link, &copy_options(Existing::Replace))
+                .map(|_| ()),
+            DestinationOperation::Rename => transaction
+                .rename(&source, &link, Existing::Replace)
+                .map(|_| ()),
+        };
+
+        assert!(matches!(result, Err(FsError::OutsideScope { .. })));
+        assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
+        assert_eq!(fs::read(&link)?, b"original target");
+        assert_eq!(fs::read(&target)?, b"original target");
+        assert_no_staging_items(&outside)?;
+        Ok(())
+    }
+
+    fn scoped_inside_link_destination_replacement(
+        operation: DestinationOperation,
+    ) -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let scope_root = temp.path().join("scope");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&scope_root)?;
+        fs::create_dir(&outside)?;
+        let target = outside.join("target.txt");
+        let source = scope_root.join("source.txt");
+        let link = scope_root.join("link.txt");
+        fs::write(&target, b"outside original")?;
+        fs::write(&source, b"replacement")?;
+        if let Err(error) = std::os::windows::fs::symlink_file(&target, &link) {
+            eprintln!("skipping scoped destination symlink test: {error}");
+            return Ok(());
+        }
+
+        let handle = Fs::new(temp.path().join("journals"))?
+            .durability(Durability::Fast)
+            .scoped(&scope_root)?;
+        let mut transaction = handle.begin()?;
+        let written = match operation {
+            DestinationOperation::Write => {
+                transaction.write(&link, b"replacement", Existing::Replace)?
+            }
+            DestinationOperation::Copy => {
+                transaction.copy_file(&source, &link, &copy_options(Existing::Replace))?
+            }
+            DestinationOperation::Rename => {
+                transaction.rename(&source, &link, Existing::Replace)?
+            }
+        };
+        assert_eq!(written, Written::Replaced);
+        transaction.commit()?;
+
+        assert!(!fs::symlink_metadata(&link)?.file_type().is_symlink());
+        assert_eq!(fs::read(&link)?, b"replacement");
+        assert_eq!(fs::read(&target)?, b"outside original");
+        Ok(())
     }
 
     #[test]
@@ -1249,6 +1356,69 @@ mod tests {
 
     #[cfg(feature = "test-hooks")]
     #[test]
+    fn crash_before_staged_write_keeps_readonly_target_until_recovery() -> Result<(), Box<dyn Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let journal_dir = temp.path().join("journals");
+        let target = temp.path().join("readonly.txt");
+        fs::write(&target, b"original contents")?;
+        let mut permissions = fs::metadata(&target)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&target, permissions)?;
+
+        let handle = Fs::new(&journal_dir)?
+            .durability(Durability::Fast)
+            .with_faults(vec![Fault {
+                operation: FaultOperation::Write,
+                call: 1,
+                repeat: 1,
+                stage: FaultStage::Before,
+                action: FaultAction::Crash,
+            }]);
+        let mut transaction = handle.begin()?;
+        assert!(matches!(
+            transaction.write(&target, b"replacement", Existing::Replace),
+            Err(FsError::InjectedCrash)
+        ));
+        assert!(target.exists());
+        assert_eq!(fs::read(&target)?, b"original contents");
+
+        let recovery = Fs::new(&journal_dir)?.durability(Durability::Fast);
+        let report = recovery.recover()?;
+        assert_eq!(report.rolled_back, 1);
+        assert!(report.failed.is_empty());
+        assert!(target.exists());
+        assert_eq!(fs::read(&target)?, b"original contents");
+
+        crate::sys::clear_readonly(&target)?;
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_a_readonly_file_rolls_back_with_original_contents() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("readonly.txt");
+        fs::write(&target, b"original contents")?;
+        let mut permissions = fs::metadata(&target)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&target, permissions)?;
+
+        let handle = fs_handle(temp.path())?;
+        let mut transaction = handle.begin()?;
+        assert_eq!(
+            transaction.write(&target, b"replacement", Existing::Replace)?,
+            Written::Replaced
+        );
+        transaction.rollback()?;
+        assert_eq!(fs::read(&target)?, b"original contents");
+        assert!(fs::metadata(&target)?.permissions().readonly());
+
+        crate::sys::clear_readonly(&target)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
     fn crash_during_recovery_stops_and_can_be_replayed() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let journal_dir = temp.path().join("journals");
@@ -1451,6 +1621,39 @@ mod tests {
         assert!(!scope_root.exists());
         assert!(!created_parent.exists());
         Ok(())
+    }
+
+    #[test]
+    fn scoped_write_rejects_an_outside_link_to_an_inside_target() -> Result<(), Box<dyn Error>> {
+        scoped_outside_link_destination(DestinationOperation::Write)
+    }
+
+    #[test]
+    fn scoped_copy_rejects_an_outside_link_to_an_inside_target() -> Result<(), Box<dyn Error>> {
+        scoped_outside_link_destination(DestinationOperation::Copy)
+    }
+
+    #[test]
+    fn scoped_rename_rejects_an_outside_link_to_an_inside_target() -> Result<(), Box<dyn Error>> {
+        scoped_outside_link_destination(DestinationOperation::Rename)
+    }
+
+    #[test]
+    fn scoped_write_replaces_an_inside_link_without_touching_its_outside_target()
+    -> Result<(), Box<dyn Error>> {
+        scoped_inside_link_destination_replacement(DestinationOperation::Write)
+    }
+
+    #[test]
+    fn scoped_copy_replaces_an_inside_link_without_touching_its_outside_target()
+    -> Result<(), Box<dyn Error>> {
+        scoped_inside_link_destination_replacement(DestinationOperation::Copy)
+    }
+
+    #[test]
+    fn scoped_rename_replaces_an_inside_link_without_touching_its_outside_target()
+    -> Result<(), Box<dyn Error>> {
+        scoped_inside_link_destination_replacement(DestinationOperation::Rename)
     }
 
     #[test]
