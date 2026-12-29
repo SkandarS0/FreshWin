@@ -3,7 +3,8 @@ use crate::commands::init::{InitCommandArgs, InitCommandError};
 use crate::commands::new::{NewCommandArgs, NewCommandError};
 use crate::commands::r#where::{WhereCommandArgs, WhereCommandError};
 use crate::home::Home;
-use fwin_fs::Fs;
+use fwin_config::ConfigError;
+use fwin_fs::{Fs, FsError, Report};
 use std::path::PathBuf;
 
 mod init;
@@ -53,6 +54,37 @@ pub enum RootBranchError {
     WhereCommand(#[from] WhereCommandError),
 }
 
+impl RootBranchError {
+    pub(crate) fn visit_fs_errors(&self, mut visit: impl FnMut(&FsError)) {
+        fn visit_config_error(error: &ConfigError, visit: &mut impl FnMut(&FsError)) {
+            match error.root() {
+                ConfigError::Read(error)
+                | ConfigError::Write(error)
+                | ConfigError::Transaction(error) => visit(error),
+                _ => {}
+            }
+        }
+
+        match self {
+            Self::NewCommand(NewCommandError::Filesystem(error))
+            | Self::InitCommand(InitCommandError::Filesystem(error)) => visit(error),
+            Self::NewCommand(NewCommandError::Transaction(error)) => {
+                visit_config_error(&error.error, &mut visit);
+                if let Some(rollback) = &error.rollback {
+                    visit(rollback);
+                }
+            }
+            Self::InitCommand(InitCommandError::Transaction(error)) => {
+                visit_config_error(&error.error, &mut visit);
+                if let Some(rollback) = &error.rollback {
+                    visit(rollback);
+                }
+            }
+            Self::NewCommand(NewCommandError::Path(_)) | Self::WhereCommand(_) => {}
+        }
+    }
+}
+
 /// Options that apply to every command.
 #[derive(Debug, clap::Args)]
 pub struct RootBranchArgs {
@@ -71,11 +103,19 @@ pub struct RootBranchArgs {
     )]
     pub home: Option<PathBuf>,
 
-    /// Suppress informational messages
+    /// Preview changes without writing to disk
+    #[arg(
+        long,
+        default_value_t = false,
+        global = true,
+        help_heading = "Global Options"
+    )]
+    pub dry_run: bool,
+
+    /// Suppress informational messages and previews
     ///
-    /// Messages on stderr are not printed. Errors and the result of a command
-    /// (the project folder for `new`, the home directory for `where`) are
-    /// still printed.
+    /// Errors, warnings, and the result of a command (the project folder for
+    /// `new`, the home directory for `where`) are still printed.
     #[arg(
         short,
         long,
@@ -84,6 +124,21 @@ pub struct RootBranchArgs {
         help_heading = "Global Options"
     )]
     pub quiet: bool,
+}
+
+pub fn print_report(report: Report, quiet: bool) {
+    if !quiet {
+        for change in report.changes {
+            if report.dry_run {
+                eprintln!("Would {change}");
+            } else {
+                eprintln!("{change}");
+            }
+        }
+    }
+    for path in report.leftovers {
+        eprintln!("warning: could not clean up {path}");
+    }
 }
 
 pub struct RootBranchContext<'a> {
@@ -103,5 +158,53 @@ impl Command for RootBranch {
             RootBranch::Init(init_args) => Ok(init_args.run(ctx)?),
             RootBranch::Where(where_args) => Ok(where_args.run(ctx)?),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use fwin_config::ConfigError;
+    use fwin_fs::{FsError, RollbackFailure, TransactionError};
+    use fwin_path::AbsPath;
+
+    use super::{InitCommandError, NewCommandError, RootBranchError};
+
+    #[test]
+    fn wrapped_command_errors_keep_rollback_and_recovery_details() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let failure_path = AbsPath::new(temp.path().join("blocked-item"))?;
+        let journal = AbsPath::new(temp.path().join("retained.journal"))?;
+        let rollback_error = anyhow::Error::new(RootBranchError::InitCommand(
+            InitCommandError::Transaction(TransactionError {
+                error: ConfigError::Transaction(FsError::Cancelled),
+                rollback: Some(FsError::RollbackFailed {
+                    cause: Box::new(FsError::Cancelled),
+                    failures: vec![RollbackFailure {
+                        path: failure_path.clone(),
+                        reason: "could not restore item".to_owned(),
+                    }],
+                    journal: journal.clone(),
+                }),
+            }),
+        ));
+        let formatted = crate::format_cli_error(&rollback_error);
+        assert!(formatted.contains(&failure_path.to_string()));
+        assert!(formatted.contains("could not restore item"));
+        assert!(formatted.contains(&journal.to_string()));
+
+        let recovery_error = anyhow::Error::new(RootBranchError::NewCommand(
+            NewCommandError::Filesystem(FsError::RecoveryRequired {
+                failures: vec![RollbackFailure {
+                    path: failure_path.clone(),
+                    reason: "journal could not be recovered".to_owned(),
+                }],
+            }),
+        ));
+        let formatted = crate::format_cli_error(&recovery_error);
+        assert!(formatted.contains(&failure_path.to_string()));
+        assert!(formatted.contains("journal could not be recovered"));
+        Ok(())
     }
 }

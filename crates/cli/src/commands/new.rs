@@ -1,6 +1,6 @@
 use crate::cli::Command;
-use crate::commands::RootBranchContext;
 use crate::commands::init::ensure_initialized;
+use crate::commands::{RootBranchContext, print_report};
 use crate::layout::ProjectLayout;
 use fwin_config::Config;
 use fwin_config::ConfigError;
@@ -39,7 +39,10 @@ Project layout:
 #[derive(Debug, thiserror::Error)]
 pub enum NewCommandError {
     #[error(transparent)]
-    Filesystem(FsError),
+    Filesystem(#[from] FsError),
+
+    #[error(transparent)]
+    Path(#[from] fwin_path::PathError),
 
     /// A filesystem transaction failed.
     #[error(transparent)]
@@ -98,8 +101,9 @@ impl Command for NewCommandArgs {
         }
 
         let project = ProjectLayout::at(&dir);
-        let initialized = ctx.fs.transaction(|transaction| {
-            let initialized = ensure_initialized(transaction, &ctx.home)?;
+        let mut transaction = ctx.fs.begin()?;
+        let initialized = match (|| -> Result<bool, ConfigError> {
+            let initialized = ensure_initialized(&mut transaction, &ctx.home)?;
             transaction.create_dir_new(&dir)?;
 
             for entry in project.entries().into_iter().skip(1) {
@@ -115,31 +119,43 @@ impl Command for NewCommandArgs {
 
             ProjectConfig::default()
                 .description(&self.description)
-                .write(transaction, project.config.path())?;
+                .write(&mut transaction, project.config.path())?;
 
             if self.default {
-                AppConfig::update_or_default(transaction, layout.config.path(), |c| {
+                AppConfig::update_or_default(&mut transaction, layout.config.path(), |c| {
                     c.project(&self.name)
                 })?;
             }
             Ok(initialized)
-        })?;
+        })() {
+            Ok(initialized) => initialized,
+            Err(error) => {
+                let rollback = transaction.rollback().err();
+                return Err(NewCommandError::from(TransactionError {
+                    error,
+                    rollback: rollback.filter(|error| !matches!(error, FsError::Aborted)),
+                }));
+            }
+        };
+        let report = transaction.commit()?;
+        let dry_run = report.dry_run;
+        print_report(report, ctx.root_args.quiet);
 
-        if initialized && !ctx.root_args.quiet {
+        if !dry_run && initialized && !ctx.root_args.quiet {
             eprintln!("Initialized fwin home at {}", ctx.home.path());
         }
 
-        if !ctx.root_args.quiet {
+        if !dry_run && !ctx.root_args.quiet {
             eprintln!("Created project `{}`", self.name);
         }
-        println!("{}", dir.display());
+        println!("{}", fwin_path::AbsPath::new(&dir)?.simplified().display());
 
         Ok(())
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::{error::Error, path::Path};
 
@@ -159,6 +175,7 @@ mod tests {
         let fs = Fs::new(journal_dir)?.scoped(home.path())?;
         let root_args = RootBranchArgs {
             home: Some(home_path.to_path_buf()),
+            dry_run: false,
             quiet: true,
         };
         NewCommandArgs {

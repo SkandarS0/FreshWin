@@ -158,7 +158,7 @@ impl fmt::Display for Home {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::fs;

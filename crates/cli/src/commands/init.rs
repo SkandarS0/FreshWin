@@ -1,5 +1,5 @@
 use crate::cli::Command;
-use crate::commands::RootBranchContext;
+use crate::commands::{RootBranchContext, print_report};
 use crate::home::Home;
 use fwin_config::{Config, ConfigError, app::AppConfig};
 use fwin_fs::{FsError, Transaction, TransactionError};
@@ -50,9 +50,11 @@ impl Command for InitCommandArgs {
                 }));
             }
         };
-        let _report = transaction.commit()?;
+        let report = transaction.commit()?;
+        let dry_run = report.dry_run;
+        print_report(report, ctx.root_args.quiet);
 
-        if !ctx.root_args.quiet {
+        if !dry_run && !ctx.root_args.quiet {
             if created {
                 eprintln!("Initialized fwin home at {}", ctx.home.path());
             } else {
@@ -64,7 +66,7 @@ impl Command for InitCommandArgs {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use fwin_fs::{EntryKind, Existing, Fs, entry_kind};
