@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 
 use fwin_config::{Config, ConfigError, app::AppConfig, project::ProjectConfig};
